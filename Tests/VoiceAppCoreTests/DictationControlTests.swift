@@ -185,11 +185,47 @@ final class DictationControlTests: XCTestCase {
         }
     }
 
-    private func withController(destination: SelectionDestination? = nil, _ body: (DictationController, DictationHistory, SQLiteHistoryRepository,
-                                        CancellationModel, CancellationCorrection, (@escaping DictationController.Paste) -> Void) async throws -> Void) async throws {
+    func testCleanupFollowsTheRecordingShortcutAndHUDMatchesDeliveryAndHistory() async throws {
+        try await withController(cleanHold: true) { controller, history, repository, model, correction, setPaste in
+            let raw = "Um, I need need help with this."
+            let cleaned = "I need help with this."
+            model.transcript = raw
+            var pasted: [String] = []
+            setPaste { text, _, _, validate in
+                try validate()
+                pasted.append(text)
+            }
+            for (trigger, expected) in [(CaptureTrigger.pushToTalk, cleaned), (.toggle, raw)] {
+                controller.beginRecording(trigger: trigger)
+                XCTAssertEqual(controller.hud.phase, .recording)
+                controller.finishRecording()
+                await controller.transcriptionTask?.value
+                await history.pendingSave?.value
+                XCTAssertEqual(controller.state, .idle)
+                XCTAssertEqual(controller.hud.phase, .finished(DictationReview(original: raw, final: expected)))
+                let records = try await repository.records(query: "", limit: 1)
+                XCTAssertEqual(records.first?.rawText, raw)
+                XCTAssertEqual(records.first?.finalText, expected)
+            }
+            XCTAssertEqual(pasted, [cleaned, raw])
+            XCTAssertEqual(correction.requests, 2)
+            controller.hud.dismiss()
+        }
+    }
+
+    private func withController(
+        destination: SelectionDestination? = nil,
+        cleanHold: Bool = false,
+        _ body: (DictationController, DictationHistory, SQLiteHistoryRepository,
+                 CancellationModel, CancellationCorrection, (@escaping DictationController.Paste) -> Void) async throws -> Void
+    ) async throws {
         let suite = "DictationControls.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.set(false, forKey: "playFeedbackSounds")
+        if cleanHold {
+            defaults.set(DictationCleanupMode.removeFillers.rawValue,
+                         forKey: DictationCleanupMode.preferenceKey(for: .pushToTalk))
+        }
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer {
             defaults.removePersistentDomain(forName: suite)
@@ -203,7 +239,9 @@ final class DictationControlTests: XCTestCase {
         var paste: DictationController.Paste = { _, _, _, _ in XCTFail("Unexpected paste") }
         let controller = DictationController(modelManager: model, history: history,
             dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
-            recorder: CancellationRecorder(), hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
+            recorder: CancellationRecorder(),
+            hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }),
+            defaults: defaults, microphoneGranted: { true },
             microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { destination },
             paste: { text, target, keep, validate in try await paste(text, target, keep, validate) })
         try await body(controller, history, repository, model, correction, { paste = $0 })
@@ -228,7 +266,9 @@ final class DictationControlTests: XCTestCase {
             var pastes = 0
             let controller = DictationController(modelManager: model, history: history,
                 dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
-                recorder: recorder, hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
+                recorder: recorder,
+                hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }),
+                defaults: defaults, microphoneGranted: { true },
                 microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { nil },
                 paste: { _, _, _, _ in pastes += 1 })
             let monitor = ModifierHotkeyMonitor(keys: { (.none, .none) })
@@ -308,9 +348,10 @@ private final class CancellationModel: DictationTranscribing {
     let isReady = true
     let selectedModelID = "isolated-test-model"
     var transcriptions = 0
+    var transcript = "A normal note"
     func transcribe(_ samples: [Float]) async throws -> String {
         transcriptions += 1
-        return "A normal note"
+        return transcript
     }
 }
 
