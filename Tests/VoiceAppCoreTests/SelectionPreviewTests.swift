@@ -5,6 +5,38 @@ import XCTest
 
 @MainActor
 final class SelectionPreviewTests: XCTestCase {
+    func testPendingPreviewSurvivesShortcutAndCannotPasteDuringOtherDelivery() async {
+        let fixture = PreviewFixture()
+        let controller = fixture.makeController()
+        await fixture.record(controller)
+        fixture.selectionError = SelectionAccessError.noSelection
+        controller.toggleRecording()
+        XCTAssertEqual(fixture.selectionReads, 1)
+        controller.chooseDestination()
+        controller.canBeginCapture = { false }
+        await controller.pastePreview()
+        XCTAssertTrue(fixture.pasted.isEmpty)
+        controller.canBeginCapture = { true }
+        await controller.pastePreview()
+        XCTAssertEqual(fixture.pasted.count, 1)
+        controller.cancel()
+    }
+
+    func testInterruptedSelectionDoesNotTranscribeOrLeaveEscapeArmed() {
+        let fixture = PreviewFixture()
+        let controller = fixture.makeController()
+        var armed = false
+        controller.recordingChanged = { armed = $0 }
+        controller.toggleRecording()
+        XCTAssertTrue(armed)
+        controller.interruptRecording("Input lost")
+        controller.finishRecording()
+        XCTAssertFalse(armed)
+        XCTAssertEqual(fixture.recordingsStopped, 1)
+        XCTAssertNil(controller.transcriptionTask)
+        guard case .unavailable("Input lost") = controller.phase else { return XCTFail("Expected capture failure") }
+    }
+
     func testExplicitSelectionPreservesCodeAndOnlyPastesAfterDestinationAndCommand() async {
         let fixture = PreviewFixture()
         let code = "\tfunc sample() {\n    print(\"quoted `text`\")\n}\n"

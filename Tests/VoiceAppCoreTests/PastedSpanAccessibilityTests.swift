@@ -6,6 +6,25 @@ import XCTest
 
 @MainActor
 final class PastedSpanAccessibilityTests: XCTestCase {
+    func testMovingCaretOverUnrelatedTextIsNotProofOfPaste() {
+        let fixture = SpanAccessibilityFixture()
+        let observer = PastedSpanAccessibility(access: fixture.access)
+        defer { observer.stop() }
+        XCTAssertTrue(observer.prepare(processID: 123, utf16Length: fixture.paste.utf16.count))
+        fixture.selected.location += fixture.paste.utf16.count
+        XCTAssertFalse(observer.confirmPaste(fixture.paste))
+        XCTAssertTrue(fixture.reads.isEmpty)
+    }
+
+    func testLostFocusStopsEvenIfNoEditEventArrives() {
+        let fixture = SpanAccessibilityFixture()
+        let observer = verifiedObserver(fixture)
+        defer { observer.stop() }
+        fixture.focused = AXUIElementCreateApplication(789)
+        XCTAssertEqual(observer.poll(), .unavailable)
+        XCTAssertEqual(fixture.reads.count, 1)
+    }
+
     func testReadsOnlyVerifiedPasteBetweenCanariesAndSupportsTrackedLengthChanges() throws {
         let fixture = SpanAccessibilityFixture()
         let observer = PastedSpanAccessibility(access: fixture.access)

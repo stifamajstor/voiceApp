@@ -74,6 +74,11 @@ final class DictationCleanupTests: XCTestCase {
             "This is very very, really really important.",
             "UM, our project name, stays uppercase.",
             "Schreibe um, dann weiter.",
+            "Dreh um, wenn du das Schild siehst.",
+            "We need need-based aid.",
+            "We need need_based code.",
+            "Keep 'I don't need need help' intact.",
+            "Keep ‘I don’t need need help’ intact.",
         ]
         for text in controls {
             XCTAssertEqual(DictationCleanup.apply(text, mode: .removeFillers).text, text, text)
@@ -82,6 +87,10 @@ final class DictationCleanupTests: XCTestCase {
 
     func testTargetedCorrectionRejectsMeaningChangesAndProtectedContent() throws {
         let adversarial: [(String, CorrectionEdit)] = [
+            ("Please lock the door", .init(original: "lock", replacement: "unlock")),
+            ("what make is this car", .init(original: "make", replacement: "Mac")),
+            ("Please make it work", .init(original: "make", replacement: "Mac")),
+            ("Please keep it on", .init(original: "on", replacement: "off")),
             ("I do not want this sent", .init(original: "not", replacement: "now")),
             ("I think maybe we should wait", .init(original: "maybe", replacement: "surely")),
             ("Send 15 units to the office", .init(original: "15", replacement: "50")),
@@ -106,9 +115,9 @@ final class DictationCleanupTests: XCTestCase {
             [.init(original: "make", replacement: "Mac")], to: "open Finder on my make", preservingVoice: true
         ), "open Finder on my Mac")
         XCTAssertEqual(try CorrectionEditValidator.apply(
-            [.init(original: "load it on my Mac", replacement: "love it on my Mac")],
-            to: "I would load it on my Mac", preservingVoice: true
-        ), "I would love it on my Mac")
+            [.init(original: "load to use my Mac", replacement: "love to use my Mac")],
+            to: "I would load to use my Mac", preservingVoice: true
+        ), "I would love to use my Mac")
     }
 
     func testComparisonPairsValidateWithBothProviderSelections() async throws {

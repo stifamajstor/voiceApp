@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class SelectionPasteTests: XCTestCase {
+    func testFailedPasteDoesNotLeaveASelectionOnTheClipboard() async {
+        let pasteboard = NSPasteboard(name: .init(UUID().uuidString))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("original", forType: .string)
+        do {
+            try await TextInserter.insert("sensitive source", targetProcessID: 42, pasteboard: pasteboard,
+                frontmostProcessID: { 42 }, accessibilityGranted: { true }, waitForModifiers: {},
+                sendPaste: { false }, validateTarget: { true })
+            XCTFail("Expected failed event")
+        } catch { XCTAssertEqual(error as? TextInserter.InsertError, .previewPasteFailed) }
+        XCTAssertEqual(pasteboard.string(forType: .string), "original")
+    }
+
     func testFocusChangeDuringModifierWaitNeverWritesClipboardOrPostsPaste() async {
         let pasteboard = NSPasteboard(name: .init(UUID().uuidString))
         defer { pasteboard.releaseGlobally() }
