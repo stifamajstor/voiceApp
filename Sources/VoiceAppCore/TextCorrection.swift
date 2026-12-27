@@ -149,9 +149,12 @@ public struct CorrectionMatcher: Sendable {
         var output = text
         var sources: [CorrectionSource] = []
         sources.reserveCapacity(original.length)
-        for index in 0..<original.length {
+        // A later pass may regroup regional indicators. Each unit owns its entire original character.
+        for (index, character) in text.enumerated() {
             if (index & 1023) == 0, isTimedOut() { return rawTimedOutResult }
-            sources.append(CorrectionSource(range: NSRange(location: index, length: 1), termID: nil, generation: 0))
+            let range = NSRange(location: sources.count, length: character.utf16.count)
+            let source = CorrectionSource(range: range, termID: nil, generation: 0)
+            for _ in 0..<range.length { sources.append(source) }
         }
         let growthLimit = original.length.addingReportingOverflow(1_048_576)
         let maximumLength = growthLimit.overflow ? Int.max : growthLimit.partialValue
@@ -215,7 +218,8 @@ public struct CorrectionMatcher: Sendable {
             converged = remaining.isEmpty
         }
         if isTimedOut() { return rawTimedOutResult }
-        guard let replacements = mergedReplacements(original: original, output: output as NSString,
+        if generation == 0 { return TextCorrectionResult(text: text, replacements: [], converged: converged) }
+        guard let replacements = mergedReplacements(original: original, output: output,
             sources: sources, isTimedOut: isTimedOut), !isTimedOut() else { return rawTimedOutResult }
         return TextCorrectionResult(text: output, replacements: replacements, converged: converged)
     }
@@ -382,30 +386,31 @@ private struct WordBoundaries {
 }
 
 private func mergedReplacements(
-    original: NSString, output: NSString, sources: [CorrectionSource], isTimedOut: () -> Bool
+    original: NSString, output: String, sources: [CorrectionSource], isTimedOut: () -> Bool
 ) -> [TextReplacement]? {
+    let corrected = output as NSString
     var replacements: [TextReplacement] = []
     var cursor = 0
+    var characters = output.makeIterator()
     while cursor < sources.count {
-        if (cursor & 1023) == 0, isTimedOut() { return nil }
-        guard var termID = sources[cursor].termID else { cursor += 1; continue }
-        var range = sources[cursor].range
-        var generation = sources[cursor].generation
         let start = cursor
-        cursor += 1
-        // A partial rewrite still owns the whole earlier source range, including its unchanged edges.
-        while cursor < sources.count, sources[cursor].range.location < NSMaxRange(range) {
-            if (cursor & 1023) == 0, isTimedOut() { return nil }
-            let source = sources[cursor]
-            range = NSUnionRange(range, source.range)
-            if source.generation > generation, let lastTerm = source.termID {
-                generation = source.generation
-                termID = lastTerm
+        var latest = sources[start]
+        var range = latest.range
+        // End a group only at a complete output character with no shared input range.
+        repeat {
+            guard let character = characters.next() else { return nil }
+            let end = cursor + character.utf16.count
+            while cursor < end {
+                if (cursor & 1023) == 0, isTimedOut() { return nil }
+                let source = sources[cursor]
+                range = NSUnionRange(range, source.range)
+                if source.generation > latest.generation { latest = source }
+                cursor += 1
             }
-            cursor += 1
-        }
+        } while cursor < sources.count && sources[cursor].range.location < NSMaxRange(range)
+        guard let termID = latest.termID else { continue }
         let outputRange = NSRange(location: start, length: cursor - start)
-        let replacement = output.substring(with: outputRange)
+        let replacement = corrected.substring(with: outputRange)
         let before = original.substring(with: range)
         if !before.utf8.elementsEqual(replacement.utf8) {
             replacements.append(TextReplacement(
