@@ -39,8 +39,13 @@ final class DictationController: ObservableObject {
     private let modelManager: any DictationTranscribing
     private let delivery: DictationDelivery
     private let history: DictationHistory
-    typealias Paste = @MainActor (String, pid_t?, Bool, @MainActor () throws -> Void) async throws -> Void
+    struct PasteTarget {
+        let app: NSRunningApplication?
+        let learning: CorrectionLearning?
+    }
+    typealias Paste = @MainActor (String, PasteTarget, Bool, @MainActor () throws -> Void) async throws -> Void
     private let paste: Paste
+    private let correctionLearning: CorrectionLearning?
     let session = DictationSessionCoordinator()
     private let recorder: any AudioRecording
     private let defaults: UserDefaults
@@ -71,6 +76,7 @@ final class DictationController: ObservableObject {
         history: DictationHistory,
         dictionary: UserDictionary,
         cloudCorrection: any CloudCorrecting,
+        correctionLearning: CorrectionLearning? = nil,
         recorder: (any AudioRecording)? = nil,
         hud: DictationHUDController? = nil,
         defaults: UserDefaults = .standard,
@@ -78,7 +84,9 @@ final class DictationController: ObservableObject {
         microphoneUndetermined: @escaping () -> Bool = { Permissions.microphoneUndetermined },
         frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
         paste: @escaping Paste = { text, target, keep, validate in
-            try await TextInserter.insert(text, keepOnClipboard: keep, targetProcessID: target, validate: validate)
+            try await TextInserter.insert(text, keepOnClipboard: keep, targetProcessID: target.app?.processIdentifier,
+                                          appBundleID: target.app?.bundleIdentifier, correctionLearning: target.learning,
+                                          validate: validate)
         }
     ) {
         self.modelManager = modelManager
@@ -91,6 +99,7 @@ final class DictationController: ObservableObject {
         self.microphoneUndetermined = microphoneUndetermined
         self.frontmostApplication = frontmostApplication
         self.selectionPreview = SelectionPreviewController(modelManager: modelManager)
+        self.correctionLearning = correctionLearning
         self.delivery = DictationDelivery(
             history: history,
             dictionary: dictionary,
@@ -289,7 +298,7 @@ final class DictationController: ObservableObject {
         let candidate: DictationHistory.Recent
         do { candidate = try history.repasteCandidate() }
         catch { showError(error.localizedDescription); return }
-        let target = frontmostApplication()?.processIdentifier
+        let target = PasteTarget(app: frontmostApplication(), learning: nil)
         let keep = defaults.bool(forKey: TextInserter.keepOnClipboardKey)
         errorClearTask?.cancel()
         session.beginRepasting()
@@ -347,7 +356,10 @@ final class DictationController: ObservableObject {
                 didPrepare: { review = $0 }
             ) { text in
                 guard !self.isQuitting else { return }
-                try await self.paste(text, target?.processIdentifier, keepOnClipboard, {})
+                let destination = PasteTarget(app: target, learning: self.correctionLearning)
+                try await self.paste(text, destination, keepOnClipboard) {
+                    guard !self.isQuitting else { throw CancellationError() }
+                }
             }
             session.finishTranscribing()
             state = session.state

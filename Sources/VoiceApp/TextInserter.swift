@@ -11,6 +11,7 @@ enum TextInserter {
     enum InsertError: LocalizedError {
         case accessibilityNotGranted
         case pasteEventFailed
+        case previewPasteFailed
         case destinationNoLongerValid
         case clipboardChanged
 
@@ -18,6 +19,8 @@ enum TextInserter {
             switch self {
             case .accessibilityNotGranted:
                 return "Copied to clipboard — grant Accessibility to auto-paste"
+            case .previewPasteFailed:
+                return "Couldn’t send ⌘V. Choose the destination again to retry."
             case .pasteEventFailed:
                 return "Copied to clipboard — couldn't send ⌘V"
             case .destinationNoLongerValid:
@@ -63,6 +66,8 @@ enum TextInserter {
         _ text: String,
         keepOnClipboard: Bool = false,
         targetProcessID: pid_t?,
+        appBundleID: String? = nil,
+        correctionLearning: CorrectionLearning? = nil,
         pasteboard: NSPasteboard = .general,
         frontmostProcessID: @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         accessibilityGranted: @MainActor () -> Bool = { Permissions.accessibilityGranted },
@@ -97,20 +102,32 @@ enum TextInserter {
             throw DictationDelivery.TargetChanged()
         }
 
+        correctionLearning?.prepareForPaste(text, processID: targetProcessID, bundleID: appBundleID)
+        guard frontmostProcessID() == targetProcessID, accessibilityGranted() else {
+            correctionLearning?.pasteCompleted(false)
+            throw InsertError.destinationNoLongerValid
+        }
         let saved = keepOnClipboard && validateTarget == nil ? [] : capture(pasteboard)
         let ourChangeCount = write(text, to: pasteboard, transient: !keepOnClipboard)
 
-        guard validateTarget?() ?? true else {
+        guard validateTarget?() ?? true, frontmostProcessID() == targetProcessID else {
+            correctionLearning?.pasteCompleted(false)
             restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
             throw InsertError.destinationNoLongerValid
         }
-        if validateTarget != nil,
-           pasteboard.changeCount != ourChangeCount || pasteboard.string(forType: .string) != text {
+        if pasteboard.changeCount != ourChangeCount || pasteboard.string(forType: .string) != text {
             restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
+            correctionLearning?.pasteCompleted(false)
             throw InsertError.clipboardChanged
         }
 
-        guard sendPaste() else {
+        let pasted = sendPaste()
+        correctionLearning?.pasteCompleted(pasted)
+        guard pasted else {
+            if validateTarget != nil {
+                restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
+                throw InsertError.previewPasteFailed
+            }
             write(text, to: pasteboard, transient: false) // keep it available for a manual ⌘V
             throw InsertError.pasteEventFailed
         }

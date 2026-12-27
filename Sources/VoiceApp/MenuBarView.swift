@@ -11,8 +11,10 @@ struct MenuBarView: View {
     @EnvironmentObject private var updater: Updater
     @EnvironmentObject private var history: DictationHistory
     @EnvironmentObject private var termination: HistoryTermination
+    @EnvironmentObject private var correctionLearning: CorrectionLearning
     let openHistory: () -> Void
     let openNotes: () -> Void
+    var openCorrectionReview: () -> Void = {}
     let quit: () -> Void
     @AppStorage(TextInserter.keepOnClipboardKey) private var keepOnClipboard = false
 
@@ -21,6 +23,11 @@ struct MenuBarView: View {
             header
             modelSection
             recentSection
+            Button(correctionLearning.suggestion == nil ? "Correct a dictionary term…" : "Review dictionary correction…", action: openCorrectionReview)
+                .buttonStyle(NeonButtonStyle())
+            if let message = correctionLearning.message {
+                Text(message).font(.caption).foregroundStyle(Theme.textSecondary)
+            }
             HStack {
                 Button("Notes…", action: openNotes).buttonStyle(NeonButtonStyle())
                 if let feedback = history.noteFeedback {

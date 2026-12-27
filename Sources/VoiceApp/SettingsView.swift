@@ -5,6 +5,7 @@ import SwiftUI
 import VoiceAppCore
 
 struct SettingsView: View {
+    var openCorrectionReview: () -> Void = {}
     @EnvironmentObject private var modelManager: ModelManager
     @EnvironmentObject private var updater: Updater
     @EnvironmentObject private var history: DictationHistory
@@ -141,6 +142,8 @@ struct SettingsView: View {
             DictionarySection()
 
             CorrectionSection()
+
+            CorrectionLearningSection(openReview: openCorrectionReview)
 
             Section {
                 Toggle("Check for updates automatically", isOn: Binding(

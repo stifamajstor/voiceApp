@@ -13,6 +13,8 @@ struct VoiceApp: App {
     @StateObject private var notesWindow: NotesWindowController
     @StateObject private var cloudCorrection: CloudCorrectionService
     @StateObject private var historyWindow: HistoryWindowController
+    @StateObject private var correctionLearning: CorrectionLearning
+    @StateObject private var correctionReview: CorrectionLearningWindowController
     @StateObject private var termination: HistoryTermination
     @StateObject private var updater = Updater()
 
@@ -23,11 +25,16 @@ struct VoiceApp: App {
         let history = DictationHistory(repository: repository)
         let dictionary = UserDictionary(repository: repository)
         let cloudCorrection = CloudCorrectionService()
+        let correctionLearning = CorrectionLearning(dictionary: dictionary,
+            observer: PastedSpanAccessibility(), cloudCorrection: cloudCorrection)
+        _correctionLearning = StateObject(wrappedValue: correctionLearning)
+        _correctionReview = StateObject(wrappedValue: CorrectionLearningWindowController(learning: correctionLearning))
         let dictation = DictationController(
             modelManager: modelManager,
             history: history,
             dictionary: dictionary,
-            cloudCorrection: cloudCorrection
+            cloudCorrection: cloudCorrection,
+            correctionLearning: correctionLearning
         )
         _history = StateObject(wrappedValue: history)
         _dictionary = StateObject(wrappedValue: dictionary)
@@ -40,7 +47,7 @@ struct VoiceApp: App {
         _dictation = StateObject(wrappedValue: dictation)
         let termination = HistoryTermination(history: history,
             pendingTranscription: { dictation.transcriptionTask },
-            prepareToQuit: { dictation.isQuitting = true },
+            prepareToQuit: { dictation.isQuitting = true; correctionLearning.dismiss() },
             quitCancelled: { dictation.isQuitting = false }, showHistory: {
             if history.noteDeleteError != nil { notesWindow.show() } else { historyWindow.show() }
         })
@@ -57,24 +64,27 @@ struct VoiceApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(openHistory: historyWindow.show, openNotes: notesWindow.show, quit: appDelegate.requestMenuQuit)
+            MenuBarView(openHistory: historyWindow.show, openNotes: notesWindow.show,
+                        openCorrectionReview: correctionReview.showReview, quit: appDelegate.requestMenuQuit)
                 .environmentObject(modelManager)
                 .environmentObject(dictation)
                 .environmentObject(history)
                 .environmentObject(updater)
                 .environmentObject(termination)
+                .environmentObject(correctionLearning)
         } label: {
             MenuBarIcon(dictation: dictation, modelManager: modelManager, history: history)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
+            SettingsView(openCorrectionReview: correctionReview.showReview)
                 .environmentObject(history)
                 .environmentObject(dictionary)
                 .environmentObject(cloudCorrection)
                 .environmentObject(modelManager)
                 .environmentObject(updater)
+                .environmentObject(correctionLearning)
         }
     }
 }
