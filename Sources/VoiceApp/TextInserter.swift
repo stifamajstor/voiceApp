@@ -61,9 +61,11 @@ enum TextInserter {
         frontmostProcessID: @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         accessibilityGranted: @MainActor () -> Bool = { Permissions.accessibilityGranted },
         waitForModifiers: @MainActor () async -> Void = { await waitForModifierRelease() },
-        sendPaste: @MainActor () -> Bool = { postPaste() }
+        sendPaste: @MainActor () -> Bool = { postPaste() },
+        validate: @MainActor () throws -> Void = {}
     ) async throws {
         guard !text.isEmpty else { return }
+        try validate()
 
         // A previous insertion may still be waiting to restore the user's clipboard. Do that now so
         // we don't snapshot our own transcript as if it were the user's data.
@@ -76,6 +78,7 @@ enum TextInserter {
 
         // If the user is still holding the hotkey's modifiers, ⌘V would arrive as e.g. ⌥⌘V.
         await waitForModifiers()
+        try validate()
 
         // Check after the modifier wait: focus can change during that suspension too.
         guard let targetProcessID, frontmostProcessID() == targetProcessID else {

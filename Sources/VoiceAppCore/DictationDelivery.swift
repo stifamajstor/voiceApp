@@ -153,6 +153,14 @@ public final class DictationSessionCoordinator: ObservableObject {
         return true
     }
 
+    @discardableResult
+    public func beginRepasting() -> Bool {
+        guard canBeginRecording() else { return false }
+        activeTrigger = nil
+        state = .transcribing
+        return true
+    }
+
     public func finishTranscribing(hasError: Bool = false) {
         guard (state == .transcribing || state == .correcting), !hasError else { return }
         state = .idle

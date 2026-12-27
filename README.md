@@ -66,10 +66,16 @@ The first model load can take longer while Core ML prepares it for your Mac. If 
 | Toggle-to-talk, modifier key | None | Choose a key in Settings if desired |
 | Note — push to talk, key combination | None | Hold to record a note; release to save without pasting |
 | Note — toggle, key combination | None | Press to start a note; press again to save without pasting |
+| Re-paste last dictation | None | Paste the latest recent dictation into the focused app without another correction or history entry |
+| Cancel capture | Escape | Discard an active dictation or note; Escape passes through outside recording |
 
-Both the key combinations and modifier keys are configurable in Settings. A key combination already assigned to another recording action is rejected with a message and the previous value is kept. If ⌥Space conflicts with a launcher, record another combination. Key combinations work without Accessibility permission; single modifier keys require it when used outside VoiceApp.
+Both the key combinations and modifier keys are configurable in Settings. A key combination already assigned to another action is rejected with a message and the previous value is kept. If ⌥Space conflicts with a launcher, record another combination. Key combinations work without Accessibility permission; single modifier keys require it when used outside VoiceApp.
 
-Modifier push-to-talk has a short hold delay. Combining that modifier with another key cancels the recording so ordinary Option-character typing does not produce a transcript. If both modifier actions use the same key, push-to-talk takes precedence.
+Escape is reserved for cancellation and cannot be assigned to a configurable shortcut. Re-paste starts unbound. It uses the latest dictation in the recent list, never a note, and refuses while history is being deleted. Clearing recent dictations also makes re-paste unavailable. If focus changes while re-paste waits for held modifiers, the text stays on the clipboard for manual pasting. It never creates another history entry or cloud request.
+
+Choose **System default** or a named microphone in Settings. A named input is remembered by its stable device ID across launches. A missing input is shown as disconnected and cannot start recording until it reconnects or you choose another input. VoiceApp never substitutes a different device for a pinned microphone. Device changes during capture discard that recording with an error. The active input is displayed in Settings; changes to your selection apply to the next recording.
+
+Modifier push-to-talk has a short hold delay. Combining that modifier with another key cancels the recording so ordinary Option-character typing does not produce a transcript. New modifier assignments reject duplicates. If an older configuration uses the same modifier twice, push-to-talk takes precedence.
 
 Recordings shorter than **0.3 seconds** are discarded. Recording stops automatically after **5 minutes**. New recordings wait until the current transcription, correction and paste finish. During the cloud pass the menu shows **Correcting…**; a shortcut press gives the error sound (when feedback sounds are enabled). Note shortcuts follow the same busy rule.
 

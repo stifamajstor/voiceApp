@@ -2,6 +2,15 @@ import AppKit
 import Foundation
 import VoiceAppCore
 
+@MainActor
+protocol DictationTranscribing: AnyObject {
+    var isReady: Bool { get }
+    var selectedModelID: String { get }
+    func transcribe(_ samples: [Float]) async throws -> String
+}
+
+extension ModelManager: DictationTranscribing {}
+
 /// Orchestrates hotkey -> record -> transcribe -> cloud correct -> paste.
 ///
 /// Capture stays busy through transcription, correction and paste. A shortcut during
@@ -10,7 +19,9 @@ import VoiceAppCore
 final class DictationController: ObservableObject {
     typealias State = DictationSessionCoordinator.State
 
-    @Published private(set) var state: State = .idle
+    @Published private(set) var state: State = .idle {
+        didSet { hotkeys.setRecording(state == .recording) }
+    }
 
     /// Recordings shorter than this are treated as accidental taps and dropped.
     static let minimumDuration: TimeInterval = 0.3
@@ -22,10 +33,17 @@ final class DictationController: ObservableObject {
     private var recordingAppBundleID: String?
     private var recordingAppName: String?
 
-    private let modelManager: ModelManager
+    private let modelManager: any DictationTranscribing
     private let delivery: DictationDelivery
+    private let history: DictationHistory
+    typealias Paste = @MainActor (String, pid_t?, Bool, @MainActor () throws -> Void) async throws -> Void
+    private let paste: Paste
     let session = DictationSessionCoordinator()
-    private let recorder = AudioRecorder()
+    private let recorder: any AudioRecording
+    private let defaults: UserDefaults
+    private let microphoneGranted: () -> Bool
+    private let microphoneUndetermined: () -> Bool
+    private let frontmostApplication: () -> NSRunningApplication?
     private let hotkeys = HotkeyManager()
     private let modifierHotkeys = ModifierHotkeyMonitor()
 
@@ -38,20 +56,35 @@ final class DictationController: ObservableObject {
     private var promptedAccessibilityThisLaunch = false
 
     init(
-        modelManager: ModelManager,
+        modelManager: any DictationTranscribing,
         history: DictationHistory,
         dictionary: UserDictionary,
-        cloudCorrection: CloudCorrectionService
+        cloudCorrection: any CloudCorrecting,
+        recorder: (any AudioRecording)? = nil,
+        defaults: UserDefaults = .standard,
+        microphoneGranted: @escaping () -> Bool = { Permissions.microphoneGranted },
+        microphoneUndetermined: @escaping () -> Bool = { Permissions.microphoneUndetermined },
+        frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
+        paste: @escaping Paste = { text, target, keep, validate in
+            try await TextInserter.insert(text, keepOnClipboard: keep, targetProcessID: target, validate: validate)
+        }
     ) {
         self.modelManager = modelManager
+        self.history = history
+        self.paste = paste
+        self.recorder = recorder ?? AudioRecorder()
+        self.defaults = defaults
+        self.microphoneGranted = microphoneGranted
+        self.microphoneUndetermined = microphoneUndetermined
+        self.frontmostApplication = frontmostApplication
         self.delivery = DictationDelivery(
             history: history,
             dictionary: dictionary,
             cloudCorrection: cloudCorrection
         )
-        recorder.onInterrupted = { [weak self] in
-            // Input device vanished mid-recording: transcribe what we have.
-            self?.finishRecording()
+        self.recorder.onInterrupted = { [weak self] message in
+            guard let self, self.cancelRecording() else { return }
+            self.showError(message)
         }
     }
 
@@ -59,6 +92,7 @@ final class DictationController: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        MicrophoneSelection.shared.startMonitoring()
         hotkeys.register(
             onPushToTalkDown: { [weak self] in self?.pushToTalkDown() },
             onPushToTalkUp: { [weak self] in self?.pushToTalkUp() },
@@ -68,12 +102,15 @@ final class DictationController: ObservableObject {
                 guard let self, self.session.activeTrigger == .notePushToTalk else { return }
                 self.finishRecording()
             },
-            onNoteToggle: { [weak self] in self?.toggle(trigger: .noteToggle) }
+            onNoteToggle: { [weak self] in self?.toggle(trigger: .noteToggle) },
+            onRepaste: { [weak self] in self?.repasteLastDictation() },
+            onCancel: { [weak self] in self?.cancelRecording() }
         )
         modifierHotkeys.onPushToTalkDown = { [weak self] in self?.pushToTalkDown() }
         modifierHotkeys.onPushToTalkUp = { [weak self] in self?.pushToTalkUp() }
         modifierHotkeys.onPushToTalkCancel = { [weak self] in self?.cancelPushToTalk() }
         modifierHotkeys.onToggle = { [weak self] in self?.toggle() }
+        modifierHotkeys.onEscape = { [weak self] in self?.cancelRecording() ?? false }
         modifierHotkeys.start()
     }
 
@@ -85,7 +122,7 @@ final class DictationController: ObservableObject {
         beginRecording(trigger: .pushToTalk)
     }
 
-    private func pushToTalkUp() {
+    func pushToTalkUp() {
         guard session.state == .recording, session.activeTrigger == .pushToTalk else { return }
         finishRecording()
     }
@@ -93,11 +130,18 @@ final class DictationController: ObservableObject {
     /// The push-to-talk modifier turned out to be part of a key combo: discard, don't transcribe.
     private func cancelPushToTalk() {
         guard session.state == .recording, session.activeTrigger == .pushToTalk else { return }
+        cancelRecording()
+    }
+
+    @discardableResult
+    func cancelRecording() -> Bool {
+        guard session.state == .recording else { return false }
         maxDurationTask?.cancel()
         maxDurationTask = nil
         recorder.stop()
         session.cancelRecording()
         state = session.state
+        return true
     }
 
     private func toggle(trigger: CaptureTrigger = .toggle) {
@@ -113,7 +157,7 @@ final class DictationController: ObservableObject {
 
     // MARK: Recording
 
-    private func beginRecording(trigger: CaptureTrigger) {
+    func beginRecording(trigger: CaptureTrigger) {
         guard !isQuitting, session.canBeginRecording(onBusy: { self.playSound("Basso") }),
               !isRequestingMicrophone else { return }
 
@@ -122,11 +166,11 @@ final class DictationController: ObservableObject {
             return
         }
 
-        if Permissions.microphoneUndetermined {
+        if microphoneUndetermined() {
             requestMicrophoneThenPrompt()
             return
         }
-        guard Permissions.microphoneGranted else {
+        guard microphoneGranted() else {
             showError("Microphone access denied — enable it in System Settings")
             return
         }
@@ -139,8 +183,8 @@ final class DictationController: ObservableObject {
         }
 
         errorClearTask?.cancel()
-        let app = NSWorkspace.shared.frontmostApplication
-        cleanupMode = .saved(for: trigger)
+        let app = frontmostApplication()
+        cleanupMode = .saved(for: trigger, defaults: defaults)
         recordingAppBundleID = app?.bundleIdentifier
         recordingAppName = app?.localizedName
         session.beginRecording(trigger: trigger)
@@ -171,7 +215,7 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func finishRecording() {
+    func finishRecording() {
         guard session.state == .recording else { return }
         maxDurationTask?.cancel()
         maxDurationTask = nil
@@ -197,6 +241,30 @@ final class DictationController: ObservableObject {
 
     // MARK: Transcription & Delivery
 
+    func repasteLastDictation() {
+        guard !isQuitting, session.canBeginRecording(onBusy: { self.playSound("Basso") }) else { return }
+        let candidate: DictationHistory.Recent
+        do { candidate = try history.repasteCandidate() }
+        catch { showError(error.localizedDescription); return }
+        let target = frontmostApplication()?.processIdentifier
+        let keep = defaults.bool(forKey: TextInserter.keepOnClipboardKey)
+        errorClearTask?.cancel()
+        session.beginRepasting()
+        state = session.state
+        transcriptionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.transcriptionTask = nil }
+            do {
+                try await self.paste(candidate.text, target, keep) {
+                    guard !self.isQuitting else { throw CancellationError() }
+                    try self.history.validateRepaste(candidate.id)
+                }
+                self.session.finishTranscribing()
+                self.state = self.session.state
+            } catch { self.showError(error.localizedDescription) }
+        }
+    }
+
     private func transcribeAndInsert(_ samples: [Float], durationSeconds: Double, destination: CaptureDestination) async {
         let modelID = modelManager.selectedModelID
         let rawText: String
@@ -213,10 +281,10 @@ final class DictationController: ObservableObject {
             return
         }
 
-        let target = NSWorkspace.shared.frontmostApplication
+        let target = frontmostApplication()
         let appBundleID = destination == .note ? recordingAppBundleID : target?.bundleIdentifier
         let appName = destination == .note ? recordingAppName : target?.localizedName
-        let keepOnClipboard = UserDefaults.standard.bool(forKey: TextInserter.keepOnClipboardKey)
+        let keepOnClipboard = defaults.bool(forKey: TextInserter.keepOnClipboardKey)
 
         do {
             _ = try await delivery.deliver(
@@ -233,8 +301,7 @@ final class DictationController: ObservableObject {
                 }
             ) { text in
                 guard !self.isQuitting else { return }
-                try await TextInserter.insert(text, keepOnClipboard: keepOnClipboard,
-                                              targetProcessID: target?.processIdentifier)
+                try await self.paste(text, target?.processIdentifier, keepOnClipboard, {})
             }
             session.finishTranscribing()
             state = session.state
@@ -263,7 +330,7 @@ final class DictationController: ObservableObject {
     }
 
     private func playSound(_ name: NSSound.Name) {
-        guard UserDefaults.standard.object(forKey: "playFeedbackSounds") as? Bool ?? true else { return }
+        guard defaults.object(forKey: "playFeedbackSounds") as? Bool ?? true else { return }
         guard let sound = NSSound(named: name) else { return }
         sound.stop()
         sound.play()

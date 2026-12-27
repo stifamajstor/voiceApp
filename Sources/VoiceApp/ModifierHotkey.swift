@@ -80,6 +80,7 @@ final class ModifierHotkeyMonitor {
     var onPushToTalkUp: (() -> Void)?
     var onPushToTalkCancel: (() -> Void)?
     var onToggle: (() -> Void)?
+    var onEscape: (() -> Bool)?
 
     /// Delay before push-to-talk starts recording, so ⌥-letter typing never starts the mic.
     private static let armDelay: Duration = .milliseconds(200)
@@ -95,6 +96,13 @@ final class ModifierHotkeyMonitor {
     private var monitors: [Any] = []
     private var trustPoll: Timer?
     private var installedWithTrust = false
+    private let keys: () -> (push: ModifierKey, toggle: ModifierKey)
+
+    init(keys: @escaping () -> (push: ModifierKey, toggle: ModifierKey) = {
+        (ModifierKey.current(for: .pushToTalk), ModifierKey.current(for: .toggleToTalk))
+    }) {
+        self.keys = keys
+    }
 
     func start() {
         guard monitors.isEmpty else { return }
@@ -113,14 +121,14 @@ final class ModifierHotkeyMonitor {
         installedWithTrust = Permissions.accessibilityGranted
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+            MainActor.assumeIsolated { _ = self?.handle(event) }
         }) {
             monitors.append(global)
         }
         // Global monitors don't see our own app's events (e.g. while Settings is focused).
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
-            return event
+            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            return consumed ? nil : event
         }) {
             monitors.append(local)
         }
@@ -131,19 +139,20 @@ final class ModifierHotkeyMonitor {
         monitors.removeAll()
     }
 
-    private func handle(_ event: NSEvent) {
-        let pushKey = ModifierKey.current(for: .pushToTalk)
-        let toggleKey = ModifierKey.current(for: .toggleToTalk)
+    @discardableResult
+    func handle(_ event: NSEvent) -> Bool {
+        let (pushKey, toggleKey) = keys()
 
         guard event.type == .flagsChanged else {
+            let cancelled = event.keyCode == 53 && (onEscape?() ?? false)
             interruptAll() // any key typed while a trigger modifier is held
-            return
+            return cancelled
         }
 
         let isDown = event.modifierFlags.rawValue & pushKey.flagMask != 0
         if pushKey != .none, event.keyCode == pushKey.keyCode {
             isDown ? pushDown() : pushUp()
-            return
+            return false
         }
         let toggleIsDown = event.modifierFlags.rawValue & toggleKey.flagMask != 0
         if toggleKey != .none, event.keyCode == toggleKey.keyCode {
@@ -153,10 +162,11 @@ final class ModifierHotkeyMonitor {
                 togglePress = nil
                 if !press.interrupted { onToggle?() }
             }
-            return
+            return false
         }
         // Some other modifier changed while a trigger is held (e.g. ⌥⇧ for a character).
         interruptAll()
+        return false
     }
 
     private func pushDown() {

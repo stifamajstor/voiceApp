@@ -8,8 +8,10 @@ struct SettingsView: View {
     @EnvironmentObject private var modelManager: ModelManager
     @EnvironmentObject private var updater: Updater
     @EnvironmentObject private var history: DictationHistory
+    @ObservedObject private var microphones = MicrophoneSelection.shared
     @AppStorage(ModifierKey.Action.pushToTalk.defaultsKey) private var pushToTalkModifier = ModifierKey.rightOption.rawValue
     @AppStorage(ModifierKey.Action.toggleToTalk.defaultsKey) private var toggleModifier = ModifierKey.none.rawValue
+    @State private var modifierConflict: String?
 
     @AppStorage(TextInserter.keepOnClipboardKey) private var keepOnClipboard = false
     @AppStorage("playFeedbackSounds") private var playFeedbackSounds = true
@@ -53,19 +55,47 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Push to talk — hold key", selection: $pushToTalkModifier) {
+                Picker("Microphone", selection: $microphones.preferredUID) {
+                    Text("System default").tag("")
+                    ForEach(microphones.inventory.devices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                    if !microphones.preferredUID.isEmpty, microphones.selectedDevice == nil {
+                        Text("\(microphones.unavailableName) (disconnected)").tag(microphones.preferredUID)
+                    }
+                }
+                Text(microphones.status)
+                    .font(.callout)
+                    .foregroundStyle(microphones.selectedDevice == nil ? Theme.warning : Theme.textSecondary)
+            } header: {
+                SectionTitle("Microphone")
+            } footer: {
+                Text("A named microphone stays selected when devices connect or disconnect. If it is unavailable, recording waits until you reconnect it or choose another input. Changes apply to the next recording.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            Section {
+                Picker("Push to talk — hold key", selection: modifierBinding(for: .pushToTalk)) {
                     ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 ValidatedShortcutRecorder("Push to talk — key combo", name: .pushToTalk)
-                Picker("Toggle to talk — tap key", selection: $toggleModifier) {
+                Picker("Toggle to talk — tap key", selection: modifierBinding(for: .toggleToTalk)) {
                     ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 ValidatedShortcutRecorder("Toggle to talk — key combo", name: .toggleToTalk)
                 ValidatedShortcutRecorder("Note — push to talk", name: .notePushToTalk)
                 ValidatedShortcutRecorder("Note — toggle", name: .noteToggle)
+                ValidatedShortcutRecorder("Re-paste last dictation", name: .repasteLastDictation)
+                Text("Escape discards an active recording. Re-paste sends the latest recent dictation to the app you focus, without correcting or saving it again.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
                 Text("Note shortcuts start unbound. Notes are always saved locally and never pasted.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+                if let modifierConflict {
+                    Text(modifierConflict).font(.callout).foregroundStyle(Theme.warning)
+                }
                 if pushToTalkModifier == toggleModifier, pushToTalkModifier != ModifierKey.none.rawValue {
                     Label("Both use the same key; it will act as push to talk.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Theme.warning)
@@ -142,6 +172,19 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .frame(width: 540, height: 640)
     }
+
+    private func modifierBinding(for action: ModifierKey.Action) -> Binding<String> {
+        Binding(get: { action == .pushToTalk ? pushToTalkModifier : toggleModifier }, set: { candidate in
+            let previous = action == .pushToTalk ? pushToTalkModifier : toggleModifier
+            let other = action == .pushToTalk ? toggleModifier : pushToTalkModifier
+            let result = ShortcutValidation.resolve(candidate: candidate == ModifierKey.none.rawValue ? nil : candidate,
+                previous: previous, others: [other == ModifierKey.none.rawValue ? nil : other])
+            modifierConflict = result.message
+            guard result.message == nil else { return }
+            if action == .pushToTalk { pushToTalkModifier = candidate }
+            else { toggleModifier = candidate }
+        })
+    }
 }
 
 private struct CleanupSection: View {
@@ -180,8 +223,8 @@ private final class ShortcutChanges: ObservableObject {
 /// The recorder persists before calling onChange; restore the last accepted value on conflict.
 /// A duplicate saved by an earlier build is shown too, never silently disabled.
 private struct ValidatedShortcutRecorder: View {
-    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle]
-    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle"]
+    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle, .repasteLastDictation]
+    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle", "Re-paste last dictation"]
     let title: String
     let name: KeyboardShortcuts.Name
     @State private var accepted: KeyboardShortcuts.Shortcut?
@@ -207,7 +250,8 @@ private struct ValidatedShortcutRecorder: View {
         let _ = changes.count
         KeyboardShortcuts.Recorder(title, name: name) { candidate in
             let result = ShortcutValidation.resolve(candidate: candidate, previous: accepted,
-                others: Self.names.filter { $0 != name }.map { KeyboardShortcuts.getShortcut(for: $0) })
+                others: Self.names.filter { $0 != name }.map { KeyboardShortcuts.getShortcut(for: $0) },
+                isReserved: { $0.key == .escape })
             message = result.message
             accepted = result.value
             if result.message != nil { KeyboardShortcuts.setShortcut(result.value, for: name) }

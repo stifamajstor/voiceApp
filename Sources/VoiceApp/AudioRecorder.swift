@@ -1,22 +1,30 @@
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import Foundation
+
+@MainActor
+protocol AudioRecording: AnyObject {
+    var onInterrupted: ((String) -> Void)? { get set }
+    func start() throws
+    @discardableResult func stop() -> [Float]
+}
 
 /// Captures microphone audio and hands back 16 kHz mono Float32 samples (what Whisper expects).
 ///
 /// A fresh `AVAudioEngine` is created per recording and torn down on `stop()`, so the mic (and the
-/// orange indicator) is only active while recording, and device changes between recordings are
-/// picked up automatically.
+/// orange indicator) is only active while recording. Each capture binds to the selected microphone.
 ///
 /// Call `start()` / `stop()` from the main actor only. The tap callback runs on an audio thread and
 /// only touches a `CaptureSink`, which does its own locking.
 @MainActor
-final class AudioRecorder {
+final class AudioRecorder: AudioRecording {
     enum RecorderError: LocalizedError {
         case permissionDenied
         case noInputDevice
         case alreadyRecording
         case converterUnavailable
+        case inputChanged
         case engineFailed(String)
 
         var errorDescription: String? {
@@ -29,6 +37,8 @@ final class AudioRecorder {
                 return "Already recording"
             case .converterUnavailable:
                 return "Unsupported microphone format"
+            case .inputChanged:
+                return "The microphone changed or disconnected. Capture discarded. Reconnect it or choose another input in Settings."
             case .engineFailed(let reason):
                 return "Couldn't start recording: \(reason)"
             }
@@ -37,13 +47,18 @@ final class AudioRecorder {
 
     static let targetSampleRate: Double = 16_000
 
-    /// Called (on the main actor) if the audio engine stops by itself mid-recording, e.g. the input
-    /// device was unplugged. Samples captured so far are still returned by `stop()`.
-    var onInterrupted: (() -> Void)?
+    /// Interrupted captures are discarded; they must never continue on a different device.
+    var onInterrupted: ((String) -> Void)?
 
     private var engine: AVAudioEngine?
     private var sink: CaptureSink?
     private var configObserver: NSObjectProtocol?
+    private let microphones: MicrophoneSelection
+    private var captureDevice: MicrophoneDevice?
+
+    init(microphones: MicrophoneSelection? = nil) {
+        self.microphones = microphones ?? .shared
+    }
 
     var isRecording: Bool { engine != nil }
 
@@ -53,11 +68,17 @@ final class AudioRecorder {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw RecorderError.permissionDenied
         }
+        let device = try microphones.deviceForRecording()
         // Touching `inputNode` with no input device can raise an uncatchable ObjC exception.
         guard Self.hasDefaultInputDevice() else { throw RecorderError.noInputDevice }
 
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        guard let unit = input.audioUnit else { throw RecorderError.noInputDevice }
+        var deviceID = device.deviceID
+        let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size))
+        guard status == noErr else { throw RecorderError.engineFailed("Could not select \(device.name)") }
         let hardwareFormat = input.outputFormat(forBus: 0)
         guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
             throw RecorderError.noInputDevice
@@ -69,13 +90,17 @@ final class AudioRecorder {
         do {
             engine.prepare()
             try engine.start()
+            guard Self.currentDevice(of: unit) == device.deviceID else { throw RecorderError.inputChanged }
         } catch {
             input.removeTap(onBus: 0)
+            engine.stop()
             throw RecorderError.engineFailed(error.localizedDescription)
         }
 
         self.engine = engine
         self.sink = sink
+        captureDevice = device
+        microphones.setRecordingDevice(device)
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
@@ -97,13 +122,26 @@ final class AudioRecorder {
         engine.stop()
         self.engine = nil
         self.sink = nil
+        captureDevice = nil
+        microphones.setRecordingDevice(nil)
         return sink.finish()
     }
 
     private func handleConfigurationChange() {
-        // The engine posts this on any hardware change; it only matters if it actually stopped.
-        guard let engine, !engine.isRunning else { return }
-        onInterrupted?()
+        guard let engine, let captureDevice else { return }
+        microphones.refresh()
+        let available = microphones.inventory.devices.contains { $0.uid == captureDevice.uid && $0.deviceID == captureDevice.deviceID }
+        let currentID = engine.inputNode.audioUnit.flatMap(Self.currentDevice)
+        guard !engine.isRunning || !available || currentID != captureDevice.deviceID else { return }
+        onInterrupted?(RecorderError.inputChanged.localizedDescription)
+    }
+
+    private static func currentDevice(of unit: AudioUnit) -> AudioDeviceID? {
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global, 0, &id, &size) == noErr else { return nil }
+        return id
     }
 
     private static func hasDefaultInputDevice() -> Bool {

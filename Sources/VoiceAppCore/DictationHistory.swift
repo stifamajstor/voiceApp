@@ -253,6 +253,21 @@ public final class DictationHistory: ObservableObject {
         updateRecent()
     }
 
+    public struct RepasteUnavailable: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "No dictation available to re-paste. Finish a dictation first, and wait for any history deletion to complete." }
+    }
+
+    public func repasteCandidate() throws -> Recent {
+        guard !isDeleting, let entry = recent.first else { throw RepasteUnavailable() }
+        return entry
+    }
+
+    /// Recheck after the paste path's modifier wait so deletion cannot deliver stale text.
+    public func validateRepaste(_ id: UUID) throws {
+        guard !isDeleting, recent.first?.id == id else { throw RepasteUnavailable() }
+    }
+
     public func refreshRecent() async {
         guard !isOpening, storeError == nil, saveEnabled, includeStoredRecent else { return }
         recentGeneration += 1
