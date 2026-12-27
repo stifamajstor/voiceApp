@@ -1,0 +1,6 @@
+__pycache__/
+*.wav
+*.aiff
+*.f32
+*outputs*.json
+manifest.json

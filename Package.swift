@@ -13,6 +13,11 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
+            name: "DictationBenchmarkWorker",
+            dependencies: ["VoiceAppCore", .product(name: "FluidAudio", package: "FluidAudio")],
+            path: "Benchmarks/Worker"
+        ),
+        .executableTarget(
             name: "VoiceApp",
             dependencies: [
                 "VoiceAppCore",
