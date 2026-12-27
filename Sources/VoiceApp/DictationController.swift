@@ -20,9 +20,11 @@ final class DictationController: ObservableObject {
     typealias State = DictationSessionCoordinator.State
 
     @Published private(set) var state: State = .idle {
-        didSet { hotkeys.setRecording(state == .recording) }
+        didSet { hotkeys.setRecording(state == .recording || selectionPreview.isRecording) }
     }
     let hud: DictationHUDController
+    let selectionPreview: SelectionPreviewController
+    private let selectionShortcuts = SelectionShortcuts()
 
     /// Recordings shorter than this are treated as accidental taps and dropped.
     static let minimumDuration: TimeInterval = 0.3
@@ -57,6 +59,7 @@ final class DictationController: ObservableObject {
     var isQuitting = false {
         didSet {
             if isQuitting {
+                selectionPreview.cancel()
                 hud.dismiss()
             }
         }
@@ -87,6 +90,7 @@ final class DictationController: ObservableObject {
         self.microphoneGranted = microphoneGranted
         self.microphoneUndetermined = microphoneUndetermined
         self.frontmostApplication = frontmostApplication
+        self.selectionPreview = SelectionPreviewController(modelManager: modelManager)
         self.delivery = DictationDelivery(
             history: history,
             dictionary: dictionary,
@@ -96,6 +100,15 @@ final class DictationController: ObservableObject {
             guard let self, self.cancelRecording() else { return }
             self.showError(message)
         }
+        selectionPreview.recordingChanged = { [weak self] recording in
+            guard let self else { return }
+            if recording { self.hud.dismiss() }
+            self.hotkeys.setRecording(recording || self.state == .recording)
+        }
+        selectionPreview.canBeginCapture = { [weak self] in
+            guard let self else { return false }
+            return !self.isQuitting && !self.isRequestingMicrophone && self.session.canBeginRecording()
+        }
     }
 
     /// Registers the global hotkeys. Idempotent.
@@ -103,6 +116,7 @@ final class DictationController: ObservableObject {
         guard !started else { return }
         started = true
         MicrophoneSelection.shared.startMonitoring()
+        selectionShortcuts.register(controller: selectionPreview)
         hotkeys.register(
             onPushToTalkDown: { [weak self] in self?.pushToTalkDown() },
             onPushToTalkUp: { [weak self] in self?.pushToTalkUp() },
@@ -145,6 +159,10 @@ final class DictationController: ObservableObject {
 
     @discardableResult
     func cancelRecording() -> Bool {
+        if selectionPreview.isRecording {
+            selectionPreview.cancel()
+            return true
+        }
         guard session.state == .recording else { return false }
         maxDurationTask?.cancel()
         maxDurationTask = nil
@@ -170,7 +188,8 @@ final class DictationController: ObservableObject {
     // MARK: Recording
 
     func beginRecording(trigger: CaptureTrigger) {
-        guard !isQuitting, session.canBeginRecording(onBusy: { self.playSound("Basso") }),
+        guard !isQuitting, !selectionPreview.isBusy,
+              session.canBeginRecording(onBusy: { self.playSound("Basso") }),
               !isRequestingMicrophone else { return }
 
         guard modelManager.isReady else {
@@ -266,7 +285,7 @@ final class DictationController: ObservableObject {
     // MARK: Transcription & Delivery
 
     func repasteLastDictation() {
-        guard !isQuitting, session.canBeginRecording(onBusy: { self.playSound("Basso") }) else { return }
+        guard !isQuitting, !selectionPreview.isBusy, session.canBeginRecording(onBusy: { self.playSound("Basso") }) else { return }
         let candidate: DictationHistory.Recent
         do { candidate = try history.repasteCandidate() }
         catch { showError(error.localizedDescription); return }

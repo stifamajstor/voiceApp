@@ -11,6 +11,8 @@ enum TextInserter {
     enum InsertError: LocalizedError {
         case accessibilityNotGranted
         case pasteEventFailed
+        case destinationNoLongerValid
+        case clipboardChanged
 
         var errorDescription: String? {
             switch self {
@@ -18,6 +20,10 @@ enum TextInserter {
                 return "Copied to clipboard — grant Accessibility to auto-paste"
             case .pasteEventFailed:
                 return "Copied to clipboard — couldn't send ⌘V"
+            case .destinationNoLongerValid:
+                return "The destination changed. Choose the intended field again before pasting."
+            case .clipboardChanged:
+                return "The clipboard changed before paste. Review the prompt and choose the destination again."
             }
         }
     }
@@ -62,16 +68,19 @@ enum TextInserter {
         accessibilityGranted: @MainActor () -> Bool = { Permissions.accessibilityGranted },
         waitForModifiers: @MainActor () async -> Void = { await waitForModifierRelease() },
         sendPaste: @MainActor () -> Bool = { postPaste() },
-        validate: @MainActor () throws -> Void = {}
+        validate: @MainActor () throws -> Void = {},
+        validateTarget: (@MainActor () -> Bool)? = nil
     ) async throws {
         guard !text.isEmpty else { return }
         try validate()
+        guard validateTarget?() ?? true else { throw InsertError.destinationNoLongerValid }
 
         // A previous insertion may still be waiting to restore the user's clipboard. Do that now so
         // we don't snapshot our own transcript as if it were the user's data.
         flushPendingRestore()
 
         guard accessibilityGranted() else {
+            if validateTarget != nil { throw InsertError.destinationNoLongerValid }
             write(text, to: pasteboard, transient: false)
             throw InsertError.accessibilityNotGranted
         }
@@ -79,15 +88,27 @@ enum TextInserter {
         // If the user is still holding the hotkey's modifiers, ⌘V would arrive as e.g. ⌥⌘V.
         await waitForModifiers()
         try validate()
+        guard validateTarget?() ?? true else { throw InsertError.destinationNoLongerValid }
 
         // Check after the modifier wait: focus can change during that suspension too.
         guard let targetProcessID, frontmostProcessID() == targetProcessID else {
+            if validateTarget != nil { throw InsertError.destinationNoLongerValid }
             write(text, to: pasteboard, transient: false)
             throw DictationDelivery.TargetChanged()
         }
 
-        let saved = keepOnClipboard ? [] : capture(pasteboard)
+        let saved = keepOnClipboard && validateTarget == nil ? [] : capture(pasteboard)
         let ourChangeCount = write(text, to: pasteboard, transient: !keepOnClipboard)
+
+        guard validateTarget?() ?? true else {
+            restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
+            throw InsertError.destinationNoLongerValid
+        }
+        if validateTarget != nil,
+           pasteboard.changeCount != ourChangeCount || pasteboard.string(forType: .string) != text {
+            restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
+            throw InsertError.clipboardChanged
+        }
 
         guard sendPaste() else {
             write(text, to: pasteboard, transient: false) // keep it available for a manual ⌘V
@@ -130,12 +151,15 @@ enum TextInserter {
         self.pending = nil
         pending.task.cancel()
 
-        let pasteboard = pending.pasteboard
+        restore(pending.items, to: pending.pasteboard, ifUnchangedSince: pending.changeCount)
+    }
+
+    private static func restore(_ savedItems: [SavedItem], to pasteboard: NSPasteboard, ifUnchangedSince changeCount: Int) {
         // Someone (the user, another app) changed the clipboard since we wrote ours: leave it alone.
-        guard pasteboard.changeCount == pending.changeCount else { return }
+        guard pasteboard.changeCount == changeCount else { return }
 
         pasteboard.clearContents()
-        let items = pending.items.compactMap { saved -> NSPasteboardItem? in
+        let items = savedItems.compactMap { saved -> NSPasteboardItem? in
             guard !saved.entries.isEmpty else { return nil }
             let item = NSPasteboardItem()
             for entry in saved.entries { item.setData(entry.data, forType: entry.type) }

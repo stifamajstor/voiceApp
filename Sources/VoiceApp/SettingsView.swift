@@ -136,6 +136,7 @@ struct SettingsView: View {
 
             CleanupSection()
             DictationHUDSettings()
+            SelectionPreviewSettings()
 
             DictionarySection()
 
@@ -223,9 +224,9 @@ private final class ShortcutChanges: ObservableObject {
 
 /// The recorder persists before calling onChange; restore the last accepted value on conflict.
 /// A duplicate saved by an earlier build is shown too, never silently disabled.
-private struct ValidatedShortcutRecorder: View {
-    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle, .repasteLastDictation]
-    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle", "Re-paste last dictation"]
+struct ValidatedShortcutRecorder: View {
+    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle, .repasteLastDictation] + SelectionShortcuts.names
+    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle", "Re-paste last dictation"] + SelectionShortcuts.titles
     let title: String
     let name: KeyboardShortcuts.Name
     @State private var accepted: KeyboardShortcuts.Shortcut?
