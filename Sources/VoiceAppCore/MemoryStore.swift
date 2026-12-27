@@ -120,10 +120,18 @@ public final class MemoryStore: Sendable {
         }
     }
 
+    // SELECT * would recompute the virtual search columns for every result and sort candidate.
+    private static let recordColumns = """
+        records.id, records.deviceID, records.kind, records.createdAt, records.rawText, records.finalText,
+        records.appBundleID, records.appName, records.project, records.modelID, records.durationSeconds,
+        records.audioPath, records.deletedAt, records.correctionInputText, records.correctionProvider,
+        records.correctionModel, records.correctionStatus, records.correctionReason
+        """
+
     public func fetch(id: UUID) throws -> MemoryRecord? {
         try database.read { db in
             try MemoryRecord.fetchOne(db,
-                sql: "SELECT * FROM records WHERE id = ? AND deletedAt IS NULL",
+                sql: "SELECT \(Self.recordColumns) FROM records WHERE id = ? AND deletedAt IS NULL",
                 arguments: [id.uuidString])
         }
     }
@@ -132,7 +140,7 @@ public final class MemoryStore: Sendable {
         guard limit > 0 else { return [] }
         return try database.read { db in
             try MemoryRecord.fetchAll(db, sql: """
-                SELECT * FROM records
+                SELECT \(Self.recordColumns) FROM records
                 WHERE deletedAt IS NULL AND (? IS NULL OR kind = ?)
                 ORDER BY createdAt DESC, records.rowid DESC LIMIT ?
                 """, arguments: [kind?.rawValue, kind?.rawValue, limit])
@@ -159,7 +167,7 @@ public final class MemoryStore: Sendable {
             let pattern = try Self.searchPattern(query, in: db)
             guard !pattern.isEmpty else { return [] }
             return try MemoryRecord.fetchAll(db, sql: """
-                SELECT records.* FROM records
+                SELECT \(Self.recordColumns) FROM records
                 JOIN recordsFTS ON recordsFTS.rowid = records.rowid
                 WHERE recordsFTS MATCH ? AND deletedAt IS NULL AND (? IS NULL OR kind = ?)
                 ORDER BY createdAt DESC, records.rowid DESC LIMIT ?
@@ -181,7 +189,7 @@ public final class MemoryStore: Sendable {
             let pattern = try Self.searchPattern(query, in: db)
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pattern.isEmpty { return [] }
             let rows = try Row.fetchAll(db, sql: """
-                SELECT records.*, noteState.text AS noteText, noteState.isDone,
+                SELECT \(Self.recordColumns), noteState.text AS noteText, noteState.isDone,
                     noteState.reminderDate, noteState.reminderPhase
                 FROM records JOIN noteState ON noteState.recordID = records.id
                 WHERE records.deletedAt IS NULL AND records.kind = 'note'
@@ -259,7 +267,7 @@ public final class MemoryStore: Sendable {
             var deleted = false
             for id in ids {
                 guard let record = try MemoryRecord.fetchOne(db,
-                    sql: "SELECT * FROM records WHERE id = ? AND deletedAt IS NULL",
+                    sql: "SELECT \(Self.recordColumns) FROM records WHERE id = ? AND deletedAt IS NULL",
                     arguments: [id.uuidString]) else { continue }
                 if let audio = audioURL(for: record) { try removeAudio(at: audio) }
                 try db.execute(sql: """
