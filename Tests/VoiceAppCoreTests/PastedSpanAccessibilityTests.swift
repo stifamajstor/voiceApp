@@ -32,6 +32,20 @@ final class PastedSpanAccessibilityTests: XCTestCase {
         XCTAssertEqual(fixture.reads.count, 1)
     }
 
+    func testPreparedPasteRequiresTheSameFieldAndSelectionAtDispatch() {
+        let fixture = SpanAccessibilityFixture()
+        let observer = PastedSpanAccessibility(access: fixture.access)
+        defer { observer.stop() }
+        XCTAssertTrue(observer.prepare(processID: 123, utf16Length: fixture.paste.utf16.count))
+        XCTAssertTrue(observer.preparedTargetIsCurrent())
+        fixture.selected.location += 1
+        XCTAssertFalse(observer.preparedTargetIsCurrent())
+        fixture.selected.location -= 1
+        fixture.focused = AXUIElementCreateApplication(789)
+        XCTAssertFalse(observer.preparedTargetIsCurrent())
+        XCTAssertTrue(fixture.reads.isEmpty)
+    }
+
     func testMovingCaretOverUnrelatedTextIsNotProofOfPaste() {
         let fixture = SpanAccessibilityFixture()
         let observer = PastedSpanAccessibility(access: fixture.access)

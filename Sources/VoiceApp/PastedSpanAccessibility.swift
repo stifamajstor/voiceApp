@@ -52,6 +52,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
         let element: AXUIElement
         let start: Int
         let length: Int
+        let selectionLength: Int
         let expectedDocumentLength: Int
         let anchor: AXTextMarker
     }
@@ -92,7 +93,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
               index(anchor, in: element) == selection.location else { stop(); return false }
         let prepared = Prepared(processID: processID, element: element,
             start: selection.location, length: utf16Length,
-            expectedDocumentLength: before - selection.length + utf16Length, anchor: anchor)
+            selectionLength: selection.length, expectedDocumentLength: before - selection.length + utf16Length, anchor: anchor)
         self.prepared = prepared
         cancelNotifications = access.watch(processID, element) { [weak self] event in
             guard let self else { return }
@@ -105,6 +106,13 @@ final class PastedSpanAccessibility: PastedSpanObserving {
         }
         guard cancelNotifications != nil else { stop(); return false }
         return true
+    }
+
+    func preparedTargetIsCurrent() -> Bool {
+        guard let prepared, !changed,
+              selection(prepared.element) == NSRange(location: prepared.start, length: prepared.selectionLength)
+        else { return false }
+        return contextIsSafe()
     }
 
     func confirmPaste(_ text: String) -> Bool {

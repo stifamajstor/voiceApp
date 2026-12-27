@@ -5,6 +5,7 @@ import Foundation
 public protocol PastedSpanObserving: AnyObject {
     var invalidated: (() -> Void)? { get set }
     func prepare(processID: Int32, utf16Length: Int) -> Bool
+    func preparedTargetIsCurrent() -> Bool
     func confirmPaste(_ text: String) -> Bool
     func poll() -> PastedSpanSample
     func stop()
@@ -164,6 +165,11 @@ public final class CorrectionLearning: ObservableObject {
             return
         }
         state = .prepared(text: text, bundleID: bundleID)
+    }
+
+    public var preparedTargetIsCurrent: Bool {
+        guard case .prepared = state else { return true }
+        return observer.preparedTargetIsCurrent()
     }
 
     public func pasteCompleted(_ delivered: Bool) {

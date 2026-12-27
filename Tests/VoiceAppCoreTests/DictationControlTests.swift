@@ -5,6 +5,18 @@ import XCTest
 
 @MainActor
 final class DictationControlTests: XCTestCase {
+    func testLateReleaseOfCancelledHoldCannotEndAnotherGesture() async throws {
+        try await withController { controller, _, _, model, _, _ in
+            controller.beginRecording(trigger: .pushToTalk, source: .modifier)
+            XCTAssertTrue(controller.cancelRecording())
+            controller.beginRecording(trigger: .pushToTalk)
+            controller.pushToTalkUp(source: .modifier)
+            XCTAssertEqual(controller.state, .recording)
+            XCTAssertTrue(controller.cancelRecording())
+            XCTAssertEqual(model.transcriptions, 0)
+        }
+    }
+
     func testEscapeDuringModifierArmPreventsALateCapture() async throws {
         let monitor = ModifierHotkeyMonitor(keys: { (.rightOption, .none) })
         var starts = 0
@@ -150,7 +162,30 @@ final class DictationControlTests: XCTestCase {
         CompletedDictation(rawText: text, finalText: text, appBundleID: nil, appName: nil, modelID: "test", durationSeconds: 1)
     }
 
-    private func withController(_ body: (DictationController, DictationHistory, SQLiteHistoryRepository,
+    func testRepasteRefusesAnotherFieldInTheSameAppAndReleasesObservation() async throws {
+        var current = true
+        var released = false
+        let destination = SelectionDestination(
+            field: SelectionField(processID: 42, appName: "Test", identity: .synthetic(UUID())),
+            range: CFRange(location: 4, length: 0), validate: { current }, stopObserving: { released = true })
+        try await withController(destination: destination) { controller, history, _, _, _, setPaste in
+            await history.deliver(self.dictation("Only for this field")) { _ in }
+            setPaste { _, target, _, validate in
+                XCTAssertTrue(target.field === destination)
+                XCTAssertNil(target.learning)
+                try validate()
+                current = false
+                try validate()
+                XCTFail("Pasted into a different field")
+            }
+            controller.repasteLastDictation()
+            await controller.transcriptionTask?.value
+            XCTAssertTrue(released)
+            XCTAssertEqual(controller.state, .error(TextInserter.InsertError.destinationNoLongerValid.localizedDescription))
+        }
+    }
+
+    private func withController(destination: SelectionDestination? = nil, _ body: (DictationController, DictationHistory, SQLiteHistoryRepository,
                                         CancellationModel, CancellationCorrection, (@escaping DictationController.Paste) -> Void) async throws -> Void) async throws {
         let suite = "DictationControls.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -169,7 +204,7 @@ final class DictationControlTests: XCTestCase {
         let controller = DictationController(modelManager: model, history: history,
             dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
             recorder: CancellationRecorder(), hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
-            microphoneUndetermined: { false }, frontmostApplication: { nil },
+            microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { destination },
             paste: { text, target, keep, validate in try await paste(text, target, keep, validate) })
         try await body(controller, history, repository, model, correction, { paste = $0 })
     }
@@ -194,7 +229,7 @@ final class DictationControlTests: XCTestCase {
             let controller = DictationController(modelManager: model, history: history,
                 dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
                 recorder: recorder, hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
-                microphoneUndetermined: { false }, frontmostApplication: { nil },
+                microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { nil },
                 paste: { _, _, _, _ in pastes += 1 })
             let monitor = ModifierHotkeyMonitor(keys: { (.none, .none) })
             monitor.onEscape = { controller.cancelRecording() }
@@ -240,6 +275,13 @@ final class DictationControlTests: XCTestCase {
             XCTAssertEqual(controller.state, .error("Microphone disconnected"))
             XCTAssertEqual(model.transcriptions, 1, "A disconnected capture is discarded")
             XCTAssertEqual(pastes, 0)
+            controller.beginRecording(trigger: trigger)
+            recorder.failAtStop = true
+            controller.finishRecording()
+            await controller.transcriptionTask?.value
+            XCTAssertEqual(controller.state, .error(AudioRecorder.RecorderError.inputChanged.localizedDescription))
+            XCTAssertEqual(model.transcriptions, 1)
+            recorder.failAtStop = false
             controller.beginRecording(trigger: .notePushToTalk)
             XCTAssertEqual(controller.state, .recording)
             controller.cancelRecording()
@@ -252,9 +294,11 @@ private final class CancellationRecorder: AudioRecording {
     let microphoneLevel: Float = 0
     var onInterrupted: ((String) -> Void)?
     var stops = 0
+    var failAtStop = false
     func start() throws {}
-    func stop() -> [Float] {
+    func stop() throws -> [Float] {
         stops += 1
+        if failAtStop { throw AudioRecorder.RecorderError.inputChanged }
         return [Float](repeating: 0.1, count: 16_000)
     }
 }

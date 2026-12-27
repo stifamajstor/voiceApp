@@ -110,7 +110,8 @@ enum TextInserter {
         let saved = keepOnClipboard && validateTarget == nil ? [] : capture(pasteboard)
         let ourChangeCount = write(text, to: pasteboard, transient: !keepOnClipboard)
 
-        guard validateTarget?() ?? true, frontmostProcessID() == targetProcessID else {
+        guard validateTarget?() ?? true, correctionLearning?.preparedTargetIsCurrent ?? true,
+              frontmostProcessID() == targetProcessID, accessibilityGranted() else {
             correctionLearning?.pasteCompleted(false)
             restore(saved, to: pasteboard, ifUnchangedSince: ourChangeCount)
             throw InsertError.destinationNoLongerValid

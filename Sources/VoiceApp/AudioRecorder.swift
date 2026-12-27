@@ -8,7 +8,7 @@ protocol AudioRecording: AnyObject {
     var microphoneLevel: Float { get }
     var onInterrupted: ((String) -> Void)? { get set }
     func start() throws
-    @discardableResult func stop() -> [Float]
+    @discardableResult func stop() throws -> [Float]
 }
 
 /// Captures microphone audio and hands back 16 kHz mono Float32 samples (what Whisper expects).
@@ -121,8 +121,10 @@ final class AudioRecorder: AudioRecording {
 
     /// Stops capture, releases the engine and returns everything recorded (empty if not recording).
     @discardableResult
-    func stop() -> [Float] {
+    func stop() throws -> [Float] {
         guard let engine, let sink else { return [] }
+        // Release can win the race with a queued configuration-change notification.
+        let validInput = captureIsValid(engine)
         if let configObserver {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil
@@ -133,15 +135,22 @@ final class AudioRecorder: AudioRecording {
         self.sink = nil
         captureDevice = nil
         microphones.setRecordingDevice(nil)
-        return sink.finish()
+        let samples = sink.finish()
+        guard validInput else { throw RecorderError.inputChanged }
+        return samples
+    }
+
+    private func captureIsValid(_ engine: AVAudioEngine) -> Bool {
+        guard engine.isRunning, let captureDevice,
+              engine.inputNode.audioUnit.flatMap(Self.currentDevice) == captureDevice.deviceID else { return false }
+        microphones.refresh()
+        return microphones.inventory.devices.contains {
+            $0.uid == captureDevice.uid && $0.deviceID == captureDevice.deviceID
+        }
     }
 
     private func handleConfigurationChange() {
-        guard let engine, let captureDevice else { return }
-        microphones.refresh()
-        let available = microphones.inventory.devices.contains { $0.uid == captureDevice.uid && $0.deviceID == captureDevice.deviceID }
-        let currentID = engine.inputNode.audioUnit.flatMap(Self.currentDevice)
-        guard !engine.isRunning || !available || currentID != captureDevice.deviceID else { return }
+        guard let engine, !captureIsValid(engine) else { return }
         onInterrupted?(RecorderError.inputChanged.localizedDescription)
     }
 

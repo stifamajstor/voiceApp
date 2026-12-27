@@ -32,6 +32,8 @@ final class DictationController: ObservableObject {
     static let maximumDuration: TimeInterval = 300
     private static let errorDisplayDuration: Duration = .seconds(3)
 
+    enum HoldSource { case shortcut, modifier }
+    private var holdSource: HoldSource = .shortcut
     private var cleanupMode: DictationCleanupMode = .verbatim
     private var recordingAppBundleID: String?
     private var recordingAppName: String?
@@ -42,6 +44,7 @@ final class DictationController: ObservableObject {
     struct PasteTarget {
         let app: NSRunningApplication?
         let learning: CorrectionLearning?
+        var field: SelectionDestination? = nil
     }
     typealias Paste = @MainActor (String, PasteTarget, Bool, @MainActor () throws -> Void) async throws -> Void
     private let paste: Paste
@@ -51,6 +54,7 @@ final class DictationController: ObservableObject {
     private let defaults: UserDefaults
     private let microphoneGranted: () -> Bool
     private let microphoneUndetermined: () -> Bool
+    private let repasteDestination: @MainActor () throws -> SelectionDestination?
     private let frontmostApplication: () -> NSRunningApplication?
     private let hotkeys = HotkeyManager()
     private let modifierHotkeys = ModifierHotkeyMonitor()
@@ -64,6 +68,7 @@ final class DictationController: ObservableObject {
     var isQuitting = false {
         didSet {
             if isQuitting {
+                cancelRecording()
                 selectionPreview.cancel()
                 hud.dismiss()
             }
@@ -83,10 +88,15 @@ final class DictationController: ObservableObject {
         microphoneGranted: @escaping () -> Bool = { Permissions.microphoneGranted },
         microphoneUndetermined: @escaping () -> Bool = { Permissions.microphoneUndetermined },
         frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
+        repasteDestination: @escaping @MainActor () throws -> SelectionDestination? = {
+            guard Permissions.accessibilityGranted else { return nil }
+            return try SelectionAccessibility.chooseDestination(excluding: nil)
+        },
         paste: @escaping Paste = { text, target, keep, validate in
             try await TextInserter.insert(text, keepOnClipboard: keep, targetProcessID: target.app?.processIdentifier,
                                           appBundleID: target.app?.bundleIdentifier, correctionLearning: target.learning,
-                                          validate: validate)
+                                          validate: validate,
+                                          validateTarget: target.field.map { field in { field.isCurrent } })
         }
     ) {
         self.modelManager = modelManager
@@ -98,6 +108,7 @@ final class DictationController: ObservableObject {
         self.microphoneGranted = microphoneGranted
         self.microphoneUndetermined = microphoneUndetermined
         self.frontmostApplication = frontmostApplication
+        self.repasteDestination = repasteDestination
         self.selectionPreview = SelectionPreviewController(modelManager: modelManager)
         self.correctionLearning = correctionLearning
         self.delivery = DictationDelivery(
@@ -139,8 +150,8 @@ final class DictationController: ObservableObject {
             onRepaste: { [weak self] in self?.repasteLastDictation() },
             onCancel: { [weak self] in self?.cancelRecording() }
         )
-        modifierHotkeys.onPushToTalkDown = { [weak self] in self?.pushToTalkDown() }
-        modifierHotkeys.onPushToTalkUp = { [weak self] in self?.pushToTalkUp() }
+        modifierHotkeys.onPushToTalkDown = { [weak self] in self?.beginRecording(trigger: .pushToTalk, source: .modifier) }
+        modifierHotkeys.onPushToTalkUp = { [weak self] in self?.pushToTalkUp(source: .modifier) }
         modifierHotkeys.onPushToTalkCancel = { [weak self] in self?.cancelPushToTalk() }
         modifierHotkeys.onToggle = { [weak self] in self?.toggle() }
         modifierHotkeys.onEscape = { [weak self] in self?.cancelRecording() ?? false }
@@ -155,13 +166,15 @@ final class DictationController: ObservableObject {
         beginRecording(trigger: .pushToTalk)
     }
 
-    func pushToTalkUp() {
+    func pushToTalkUp(source: HoldSource = .shortcut) {
+        guard source == holdSource else { return }
         guard session.state == .recording, session.activeTrigger == .pushToTalk else { return }
         finishRecording()
     }
 
     /// The push-to-talk modifier turned out to be part of a key combo: discard, don't transcribe.
     private func cancelPushToTalk() {
+        guard holdSource == .modifier else { return }
         guard session.state == .recording, session.activeTrigger == .pushToTalk else { return }
         cancelRecording()
     }
@@ -175,7 +188,7 @@ final class DictationController: ObservableObject {
         guard session.state == .recording else { return false }
         maxDurationTask?.cancel()
         maxDurationTask = nil
-        recorder.stop()
+        _ = try? recorder.stop()
         levelTask?.cancel()
         hud.dismiss()
         session.cancelRecording()
@@ -196,7 +209,7 @@ final class DictationController: ObservableObject {
 
     // MARK: Recording
 
-    func beginRecording(trigger: CaptureTrigger) {
+    func beginRecording(trigger: CaptureTrigger, source: HoldSource = .shortcut) {
         guard !isQuitting, !selectionPreview.isBusy,
               session.canBeginRecording(onBusy: { self.playSound("Basso") }),
               !isRequestingMicrophone else { return }
@@ -224,6 +237,7 @@ final class DictationController: ObservableObject {
 
         errorClearTask?.cancel()
         let app = frontmostApplication()
+        holdSource = source
         cleanupMode = .saved(for: trigger, defaults: defaults)
         recordingAppBundleID = app?.bundleIdentifier
         recordingAppName = app?.localizedName
@@ -270,8 +284,14 @@ final class DictationController: ObservableObject {
         maxDurationTask = nil
 
         let destination = session.activeTrigger?.destination ?? .dictation
-        let samples = recorder.stop()
         levelTask?.cancel()
+        let samples: [Float]
+        do { samples = try recorder.stop() }
+        catch {
+            session.cancelRecording()
+            showError(error.localizedDescription)
+            return
+        }
         playSound("Pop")
 
         let duration = Double(samples.count) / AudioRecorder.targetSampleRate
@@ -298,17 +318,23 @@ final class DictationController: ObservableObject {
         let candidate: DictationHistory.Recent
         do { candidate = try history.repasteCandidate() }
         catch { showError(error.localizedDescription); return }
-        let target = PasteTarget(app: frontmostApplication(), learning: nil)
+        let app = frontmostApplication()
+        let field: SelectionDestination?
+        do { field = try repasteDestination() }
+        catch { showError(error.localizedDescription); return }
+        let target = PasteTarget(app: app, learning: nil, field: field)
         let keep = defaults.bool(forKey: TextInserter.keepOnClipboardKey)
         errorClearTask?.cancel()
         session.beginRepasting()
         state = session.state
         transcriptionTask = Task { [weak self] in
+            defer { field?.cancel() }
             guard let self else { return }
             defer { self.transcriptionTask = nil }
             do {
                 try await self.paste(candidate.text, target, keep) {
                     guard !self.isQuitting else { throw CancellationError() }
+                    guard field?.isCurrent ?? true else { throw TextInserter.InsertError.destinationNoLongerValid }
                     try self.history.validateRepaste(candidate.id)
                 }
                 self.session.finishTranscribing()

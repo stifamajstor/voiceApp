@@ -28,7 +28,7 @@ final class SelectionPreviewController: ObservableObject {
         var captureSelection: () throws -> SelectionSource
         var chooseDestination: (SelectionField?) throws -> SelectionDestination
         var startRecording: () throws -> Void
-        var stopRecording: () -> [Float]
+        var stopRecording: () throws -> [Float]
         var transcribe: ([Float]) async throws -> String
         var paste: (String, SelectionDestination) async throws -> Void
         var screen: () -> NSRect
@@ -66,7 +66,7 @@ final class SelectionPreviewController: ObservableObject {
                 guard modelManager.isReady else { throw PreviewError.modelUnavailable }
                 try recorder.start()
             },
-            stopRecording: { recorder.stop() },
+            stopRecording: { try recorder.stop() },
             transcribe: { try await modelManager.transcribe($0) },
             paste: { prompt, destination in
                 try await TextInserter.insert(prompt, targetProcessID: destination.field.processID,
@@ -127,7 +127,12 @@ final class SelectionPreviewController: ObservableObject {
     func finishRecording() {
         guard case .recording(let source) = phase else { return }
         timeout?.cancel()
-        let samples = dependencies.stopRecording()
+        let samples: [Float]
+        do { samples = try dependencies.stopRecording() }
+        catch {
+            phase = .unavailable(error.localizedDescription)
+            return
+        }
         guard Double(samples.count) / AudioRecorder.targetSampleRate >= DictationController.minimumDuration else {
             cancel()
             return
@@ -200,7 +205,7 @@ final class SelectionPreviewController: ObservableObject {
 
     func cancel() {
         generation = UUID()
-        if case .recording = phase { _ = dependencies.stopRecording() }
+        if case .recording = phase { _ = try? dependencies.stopRecording() }
         if case .preview(_, let destination) = phase { destination?.cancel() }
         activeDestination?.cancel()
         activeDestination = nil

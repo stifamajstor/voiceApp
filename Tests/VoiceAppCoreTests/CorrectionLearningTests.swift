@@ -267,6 +267,7 @@ private final class FakePastedSpanObserver: PastedSpanObserving {
     var next = PastedSpanSample.unchanged
 
     func prepare(processID: Int32, utf16Length: Int) -> Bool { preparations += 1; return true }
+    func preparedTargetIsCurrent() -> Bool { true }
     func confirmPaste(_ text: String) -> Bool { confirmations += 1; return canConfirm }
     func poll() -> PastedSpanSample {
         polls += 1
