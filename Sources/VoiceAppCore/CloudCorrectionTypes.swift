@@ -119,6 +119,10 @@ public enum CloudCorrectionConfig {
     public static let maxEditWordCountDelta = 2
     public static let maxOutputTokens = 400
     public static let maxPromptDictionaryTerms = 200
+    public static let maxTranscriptUTF8Bytes = 16_384
+    public static let maxTranscriptWords = 2_000
+    public static let maxEdits = 16
+    public static let maxEditUTF8Bytes = 1_024
     public static let anthropicAPIVersion = "2026-10-21"
     public static let openAIAllowlistedModelIDs = [
         "gpt-6-luna",
@@ -170,6 +174,9 @@ public enum CloudCorrectionError: Error, Equatable, LocalizedError, Sendable {
 }
 
 public enum EditValidationError: Error, Equatable, LocalizedError, Sendable {
+    case workLimitExceeded
+    case protectedContent
+    case meaningChange
     case emptyOriginal
     case invalidWhitespaceOrControlCharacters
     case disallowedShellCharacters
@@ -183,6 +190,12 @@ public enum EditValidationError: Error, Equatable, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .workLimitExceeded:
+            return "Correction exceeded the input or edit limits."
+        case .protectedContent:
+            return "Edits cannot change names, quoted text, identifiers, numbers or uncertainty."
+        case .meaningChange:
+            return "Correction must preserve wording and use only small transcription fixes."
         case .emptyOriginal:
             return "Edit original text was empty."
         case .invalidWhitespaceOrControlCharacters:

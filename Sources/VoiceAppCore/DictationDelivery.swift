@@ -29,6 +29,7 @@ public final class DictationDelivery {
         modelID: String,
         durationSeconds: Double,
         destination: CaptureDestination = .dictation,
+        cleanupMode: DictationCleanupMode = .verbatim,
         willCorrect: @escaping @MainActor () -> Void = {},
         paste: (String) async throws -> Void
     ) async throws -> Bool {
@@ -44,6 +45,11 @@ public final class DictationDelivery {
         let protectedRanges = dictionaryResult.replacements.compactMap {
             Range($0.outputRange, in: dictionaryText)
         }
+        let cleanup = DictationCleanup.apply(
+            dictionaryText,
+            mode: kind == .dictation ? cleanupMode : .verbatim,
+            protectedRanges: protectedRanges
+        )
 
         // Cloud correction runs strictly on the dictation paste path (.dictation).
         // Voice notes (.note) bypass cloud correction and remain guarded against accidental routing.
@@ -52,9 +58,9 @@ public final class DictationDelivery {
             var correctionCompleted = false
             defer { correctionCompleted = true }
             outcome = await cloudCorrection.correct(
-                dictionaryText,
+                cleanup.text,
                 dictionaryTerms: dictionary.terms.map(\.text),
-                protectedRanges: protectedRanges,
+                protectedRanges: cleanup.protectedRanges,
                 appBundleID: appBundleID,
                 appName: appName,
                 willSendRequest: {
@@ -63,7 +69,7 @@ public final class DictationDelivery {
                 }
             )
         } else {
-            outcome = CorrectionOutcome(outputText: dictionaryText)
+            outcome = CorrectionOutcome(outputText: cleanup.text)
         }
 
         let completed = CompletedDictation(

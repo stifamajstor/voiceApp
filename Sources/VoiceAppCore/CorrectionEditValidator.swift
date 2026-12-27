@@ -9,11 +9,22 @@ public enum CorrectionEditValidator {
         _ edits: [CorrectionEdit],
         to text: String,
         protectedRanges: [Range<String.Index>] = [],
-        maxWordChangeRatio: Double = CloudCorrectionConfig.maxWordChangeRatio
+        maxWordChangeRatio: Double = CloudCorrectionConfig.maxWordChangeRatio,
+        preservingVoice: Bool = false
     ) throws -> String {
+        guard text.utf8.count <= CloudCorrectionConfig.maxTranscriptUTF8Bytes,
+              edits.count <= CloudCorrectionConfig.maxEdits,
+              edits.allSatisfy({ $0.original.utf8.count <= CloudCorrectionConfig.maxEditUTF8Bytes
+                  && $0.replacement.utf8.count <= CloudCorrectionConfig.maxEditUTF8Bytes }) else {
+            throw EditValidationError.workLimitExceeded
+        }
         guard !edits.isEmpty else { return text }
 
         let textWordRanges = wordTokenRanges(in: text)
+        guard textWordRanges.count <= CloudCorrectionConfig.maxTranscriptWords else {
+            throw EditValidationError.workLimitExceeded
+        }
+        let voiceProtectedRanges = preservingVoice ? DictationTextSafety.protectedRanges(in: text) : []
         var matched: [(range: Range<String.Index>, edit: CorrectionEdit)] = []
         matched.reserveCapacity(edits.count)
 
@@ -83,6 +94,14 @@ public enum CorrectionEditValidator {
                ),
                protectedRanges.contains(where: { $0.overlaps(changedRange) }) {
                 throw EditValidationError.protectedDictionarySpan(edit.original)
+            }
+
+            if preservingVoice, let changedRange = changedRangeInText(
+                matchRange: range, in: text, original: edit.original, replacement: edit.replacement
+            ) {
+                try DictationTextSafety.validate(
+                    edit, changedRange: changedRange, in: text, protectedRanges: voiceProtectedRanges
+                )
             }
 
             matched.append((range: range, edit: edit))
