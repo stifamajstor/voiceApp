@@ -539,6 +539,24 @@ final class DictationHistoryTests: XCTestCase {
         XCTAssertEqual(writes.map(\.finalText), ["accepted"])
     }
 
+    func testQuittingWithDeleteAllPendingCancelsOnlyTheUnconfirmedRequest() async throws {
+        let history = DictationHistory(repository: SQLiteHistoryRepository(directory: directory),
+                                       notifications: FakeNotifications(), defaults: defaults)
+        await history.start().value
+        let saved = sample()
+        await history.deliver(saved) { _ in }
+        await history.pendingSave?.value
+        history.requestDeleteAll()
+        XCTAssertTrue(history.isDeleteConfirmationPresented)
+
+        let termination = HistoryTermination(history: history)
+        XCTAssertTrue(termination.requestTermination { _ in XCTFail("No pending writes") })
+        XCTAssertFalse(history.isDeleteConfirmationPresented)
+        XCTAssertNil(history.confirmDeleteAll(), "A stale action must not confirm after quit")
+        await history.pendingSave?.value
+        XCTAssertEqual(try records().map(\.id), [saved.id])
+    }
+
     func testTerminationWithEmptyQueueIsImmediate() async {
         let history = DictationHistory(repository: ControlledRepository(), notifications: FakeNotifications(), defaults: defaults)
         let termination = HistoryTermination(history: history, showHistory: { XCTFail("No failure") },
