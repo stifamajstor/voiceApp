@@ -139,16 +139,25 @@ public final class MemoryStore: Sendable {
         }
     }
 
+    private static func searchPattern(_ query: String, in db: Database) throws -> String {
+        // Match the virtual columns in search.foldLetters without changing the displayed text.
+        let folded = query.replacingOccurrences(of: "đ", with: "d")
+            .replacingOccurrences(of: "Đ", with: "D")
+            .replacingOccurrences(of: "ß", with: "ss")
+            .replacingOccurrences(of: "ẞ", with: "SS")
+        let tokens = try db.makeTokenizer(.unicode61()).tokenize(query: folded)
+        // Quoting tokens prevents typed text from becoming FTS operators or column selectors.
+        return tokens.enumerated().map { index, token in
+            let quoted = "\"" + token.token.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            return quoted + (index == tokens.count - 1 ? "*" : "")
+        }.joined(separator: " AND ")
+    }
+
     public func search(_ query: String, kind: RecordKind? = nil, limit: Int = 50) throws -> [MemoryRecord] {
         guard limit > 0 else { return [] }
         return try database.read { db in
-            let tokens = try db.makeTokenizer(.unicode61()).tokenize(query: query)
-            guard !tokens.isEmpty else { return [] }
-            // Quoting tokens prevents typed text from becoming FTS operators or column selectors.
-            let pattern = tokens.enumerated().map { index, token in
-                let quoted = "\"" + token.token.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-                return quoted + (index == tokens.count - 1 ? "*" : "")
-            }.joined(separator: " AND ")
+            let pattern = try Self.searchPattern(query, in: db)
+            guard !pattern.isEmpty else { return [] }
             return try MemoryRecord.fetchAll(db, sql: """
                 SELECT records.* FROM records
                 JOIN recordsFTS ON recordsFTS.rowid = records.rowid
@@ -169,11 +178,8 @@ public final class MemoryStore: Sendable {
     private func fetchNotes(query: String, remindersOnly: Bool, limit: Int, id: UUID?) throws -> [VoiceNote] {
         guard limit > 0 else { return [] }
         return try database.read { db in
-            let tokens = try db.makeTokenizer(.unicode61()).tokenize(query: query)
-            let pattern = tokens.enumerated().map { index, token in
-                "\"" + token.token.replacingOccurrences(of: "\"", with: "\"\"") + "\"" + (index == tokens.count - 1 ? "*" : "")
-            }.joined(separator: " AND ")
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tokens.isEmpty { return [] }
+            let pattern = try Self.searchPattern(query, in: db)
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pattern.isEmpty { return [] }
             let rows = try Row.fetchAll(db, sql: """
                 SELECT records.*, noteState.text AS noteText, noteState.isDone,
                     noteState.reminderDate, noteState.reminderPhase
@@ -587,6 +593,28 @@ public final class MemoryStore: Sendable {
                 ALTER TABLE noteState DROP COLUMN reminderNotifiedAt;
                 ALTER TABLE noteState DROP COLUMN reminderScheduledFor;
                 """)
+        }
+        migrator.registerMigration("search.foldLetters") { db in
+            // Virtual columns keep FTS rebuilds, edits and tombstones on the same folding rules.
+            for (source, index, columns) in [
+                ("records", "recordsFTS", ["rawText", "finalText"]),
+                ("noteState", "notesFTS", ["text"])
+            ] {
+                try db.dropFTS5SynchronizationTriggers(forTable: index)
+                try db.drop(table: index)
+                for column in columns {
+                    try db.execute(sql: """
+                        ALTER TABLE \(source) ADD COLUMN \(column)Folded TEXT AS (
+                            replace(replace(replace(replace(\(column), 'đ', 'd'), 'Đ', 'D'), 'ß', 'ss'), 'ẞ', 'SS')
+                        ) VIRTUAL
+                        """)
+                }
+                try db.create(virtualTable: index, using: FTS5()) { table in
+                    table.synchronize(withTable: source)
+                    table.tokenizer = .unicode61()
+                    for column in columns { table.column(column + "Folded") }
+                }
+            }
         }
         return migrator
     }

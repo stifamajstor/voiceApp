@@ -1228,6 +1228,7 @@ final class CloudCorrectionTests: XCTestCase {
                 "notes.reminderHandoff",
                 "correction.addMetadata",
                 "notes.reminderState",
+                "search.foldLetters",
             ])
             let row = try XCTUnwrap(Row.fetchOne(db, sql: """
                 SELECT rawText, finalText, correctionInputText, correctionProvider,

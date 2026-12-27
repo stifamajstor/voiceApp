@@ -167,8 +167,18 @@ final class VoiceNotesTests: XCTestCase {
                 BEGIN INSERT INTO noteState (recordID, text) VALUES (NEW.id, NEW.finalText); END;
                 CREATE TRIGGER notes_delete AFTER UPDATE ON records WHEN NEW.deletedAt IS NOT NULL
                 BEGIN DELETE FROM noteState WHERE recordID = NEW.id; END;
-                DELETE FROM grdb_migrations WHERE identifier IN ('notes.localReminders', 'notes.reminderHandoff', 'notes.reminderState');
+                DELETE FROM grdb_migrations WHERE identifier IN ('notes.localReminders', 'notes.reminderHandoff', 'notes.reminderState', 'search.foldLetters');
                 """)
+            try db.dropFTS5SynchronizationTriggers(forTable: "recordsFTS")
+            try db.drop(table: "recordsFTS")
+            try db.execute(sql: "ALTER TABLE records DROP COLUMN rawTextFolded")
+            try db.execute(sql: "ALTER TABLE records DROP COLUMN finalTextFolded")
+            try db.create(virtualTable: "recordsFTS", using: FTS5()) { table in
+                table.synchronize(withTable: "records")
+                table.tokenizer = .unicode61()
+                table.column("rawText")
+                table.column("finalText")
+            }
             try db.create(virtualTable: "notesFTS", using: FTS5()) { table in
                 table.synchronize(withTable: "noteState")
                 table.tokenizer = .unicode61()

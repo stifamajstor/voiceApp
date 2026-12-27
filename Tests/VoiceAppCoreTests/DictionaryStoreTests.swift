@@ -198,6 +198,7 @@ final class DictionaryStoreTests: XCTestCase {
             "notes.reminderHandoff",
             "correction.addMetadata",
             "notes.reminderState",
+            "search.foldLetters",
         ])
         store = try MemoryStore(directory: directory)
         try store.delete(id: record.id)
