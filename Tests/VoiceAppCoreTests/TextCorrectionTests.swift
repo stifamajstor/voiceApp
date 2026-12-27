@@ -24,6 +24,30 @@ final class TextCorrectionTests: XCTestCase {
         XCTAssertEqual(correctText("ČĆŽŠĐ ÄÖÜ STRASSE", terms: [term("Croatian", ["čćžšđ"]), term("German", ["äöü"]), term("Street", ["straße"])]).text, "Croatian German Street")
     }
 
+    func testReplacementsStayOnCharacterBoundariesWhenFlagsRegroup() throws {
+        let terms = [term("🇭", ["x"]), term("Croatia", ["🇭🇷"])]
+        for input in ["x🇷", "x🇷🇸", "x🇷🇸🇮"] {
+            let result = correctText(input, terms: terms)
+            let edit = try XCTUnwrap(result.replacements.first)
+            XCTAssertEqual(edit.range, NSRange(location: 0, length: input.utf16.count))
+            XCTAssertEqual(edit.outputRange, NSRange(location: 0, length: result.text.utf16.count))
+            let rebuilt = NSMutableString(string: input)
+            for edit in result.replacements.reversed() {
+                XCTAssertNotNil(Range(edit.range, in: input), "Split input character in \(input)")
+                XCTAssertNotNil(Range(edit.outputRange, in: result.text), "Split output character in \(result.text)")
+                rebuilt.replaceCharacters(in: edit.range, with: edit.replacement)
+            }
+            XCTAssertEqual(rebuilt as String, result.text)
+            XCTAssertTrue(result.text.hasPrefix("Croatia"))
+        }
+    }
+
+    func testPaddedAliasPreservesListAndParagraphBreak() {
+        let result = correctText("say x\n\n- item", terms: [term(" Y ", ["x "])])
+        XCTAssertEqual(result.text, "say Y\n\n- item")
+        XCTAssertEqual(result.replacements.map(\.original), ["x"])
+    }
+
     func testWhitespaceRunsAndExactOutsideBytesAndInputRanges() {
         let input = "👩🏽‍💻\te\u{301}\r\nchat  \tGPT\u{a0}❤️ chat\nGPT!\0"
         let result = correctText(input, terms: [term("ChatGPT", ["chat GPT"])])
