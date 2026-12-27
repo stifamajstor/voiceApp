@@ -49,7 +49,7 @@ echo "==> Building (release, arm64)"
 # SwiftPM's executable accessor searches the app root, but signed macOS apps keep
 # resource bundles in Contents/Resources. Compile adjusted copies through an overlay.
 OVERLAY="$ROOT/.build/resource-accessors/overlay.json"
-BUILD_ARGS=(-c release --arch arm64 -Xswiftc -vfsoverlay -Xswiftc "$OVERLAY")
+BUILD_ARGS=(-c release --arch arm64 --product "$APP_NAME" -Xswiftc -vfsoverlay -Xswiftc "$OVERLAY")
 # Planning does not read the overlay; use the same flags throughout to keep one cached plan.
 swift build "${BUILD_ARGS[@]}" --print-manifest-job-graph >/dev/null
 BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"

@@ -24,12 +24,13 @@ so the destination can process the event. An unverified paste ends observation w
 
 `PastedSpanAccessibility` requires an editable text field or text area, skips secure fields,
 and observes notifications only for the pasted field and its application's focus. It requires
-valid text markers, the expected post-paste selection, and an exact match to the pasted text.
+valid text markers, a change notification, the expected change in document length after replacing
+any selection, the expected post-paste caret, and an exact match to the pasted text.
 Pastes longer than 4,096 UTF-16 units use manual review.
 Later reads use only that marker range. The adapter checks focus, permission, marker validity,
 selection bounds, and that changes in document character count agree with the tracked span's
 length. It rejects shifted starts, stale ends, and inconsistent metadata before reading text.
-Idle polls check permission and frontmost process without reading text. Notifications mark
+Idle polls check permission, foreground process, focused field and selection bounds without reading text. Notifications mark
 the span dirty; only a dirty span can be read again.
 
 Each Accessibility object uses a 100-millisecond messaging timeout. A separate monotonic
@@ -56,9 +57,6 @@ according to the existing settings. No additional permission is requested by thi
 Run `swift test -j 2`. The new tests use fake Accessibility access, temporary SQLite stores,
 isolated defaults, and a private test pasteboard. They do not inspect user applications,
 request permissions, read the general clipboard, record audio, or call correction providers.
-
-The local run on 2026-12-28 completed 256 tests with no failures. Three opt-in performance
-tests were skipped. All 22 correction-learning and Accessibility adapter tests passed.
 
 `PastedSpanAccessibilityTests` records every text request around synthetic private prefix and
 suffix canaries. It exercises marker tracking, stale ends, outside edits, secure fields,
