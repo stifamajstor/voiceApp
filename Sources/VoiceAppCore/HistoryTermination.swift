@@ -30,6 +30,7 @@ public final class HistoryTermination: ObservableObject {
 
     public func requestTermination(reply: @escaping (Bool) -> Void) -> Bool {
         guard !isQuitPending else { return false }
+        history.cancelPendingDeletion()
         let transcription = pendingTranscription()
         guard history.pendingSave != nil || transcription != nil else { return true }
         prepareToQuit()

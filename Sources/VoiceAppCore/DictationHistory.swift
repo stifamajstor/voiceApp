@@ -74,8 +74,9 @@ public final class DictationHistory: ObservableObject {
     @Published public private(set) var hasMore = false
     @Published public private(set) var needsDeleteAllConfirmation = false
     @Published public private(set) var needsDeleteSelectedConfirmation = false
-    // SwiftUI dismisses the alert binding independently of its confirmation action.
-    @Published public var isDeleteConfirmationPresented = false
+    public var isDeleteConfirmationPresented: Bool {
+        needsDeleteAllConfirmation || needsDeleteSelectedConfirmation
+    }
     @Published private var storedCount = 0
     @Published private var pendingDictations: Set<UUID> = []
     private var selectedDeletionIDs: Set<UUID> = []
@@ -327,11 +328,14 @@ public final class DictationHistory: ObservableObject {
         cancelDeleteAll()
         selectedDeletionIDs = selection.intersection(results.map(\.id))
         needsDeleteSelectedConfirmation = !selectedDeletionIDs.isEmpty
-        isDeleteConfirmationPresented = needsDeleteSelectedConfirmation
+    }
+
+    public func cancelPendingDeletion() {
+        if needsDeleteAllConfirmation { cancelDeleteAll() }
+        if needsDeleteSelectedConfirmation { cancelDeleteSelected() }
     }
 
     public func cancelDeleteSelected() {
-        isDeleteConfirmationPresented = false
         needsDeleteSelectedConfirmation = false
         selectedDeletionIDs = []
     }
@@ -348,11 +352,9 @@ public final class DictationHistory: ObservableObject {
         guard !isDeleting, !isOpening, storeError == nil else { return }
         cancelDeleteSelected()
         needsDeleteAllConfirmation = true
-        isDeleteConfirmationPresented = true
     }
 
     public func cancelDeleteAll() {
-        isDeleteConfirmationPresented = false
         needsDeleteAllConfirmation = false
     }
 

@@ -382,7 +382,7 @@ final class DictationHistoryTests: XCTestCase {
         XCTAssertEqual(history.results.count, 105)
         XCTAssertEqual(history.deleteAllCount, 105)
         history.requestDeleteAll()
-        XCTAssertTrue(history.isDeleteConfirmationPresented, "Delete all must show its alert")
+        XCTAssertTrue(history.isDeleteConfirmationPresented, "Delete all requires confirmation")
         XCTAssertEqual(history.deleteConfirmationTitle, "Delete 105 dictations?")
         history.cancelDeleteAll()
         XCTAssertFalse(history.isDeleteConfirmationPresented)
@@ -849,8 +849,6 @@ final class DictationHistoryTests: XCTestCase {
         history.requestDeleteSelected()
         XCTAssertTrue(history.isDeleteConfirmationPresented)
         history.selection = []
-        // SwiftUI may dismiss the alert binding before invoking its destructive action.
-        history.isDeleteConfirmationPresented = false
         await history.deleteSelected()?.value
         XCTAssertEqual(history.results.count, 1)
     }
