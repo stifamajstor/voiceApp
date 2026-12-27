@@ -66,6 +66,43 @@ final class ReminderReviewFindingsTests: XCTestCase {
         await history.pendingSave?.value
     }
 
+    func testTimerRetriesLockedStoreAndCatchesUpOnceWithoutAnExternalWake() async throws {
+        let fake = FakeNotifications()
+        let clock = TestClock(start)
+        let timer = FakeReminderTimer()
+        let history = DictationHistory(
+            repository: SQLiteHistoryRepository(directory: directory, busyTimeout: 0.01),
+            notifications: fake, reminderTimer: timer, now: { clock.now },
+            defaults: defaults, debounce: { _ in }, log: { _ in })
+        let first = await newNote(history, "A")
+        let second = await newNote(history, "B")
+        await history.remindNote(id: first, date: start.addingTimeInterval(60)).value
+        fake.status = .denied
+        await history.remindNote(id: second, date: start.addingTimeInterval(120)).value
+        fake.status = .authorized
+        fake.pending.removeAll()
+
+        let lock = try ExclusiveSQLiteLock(path: directory.appending(path: "store.sqlite").path)
+        defer { lock.release() }
+        clock.now = start.addingTimeInterval(61)
+        for _ in 0..<2 {
+            await wake(history, timer)
+            XCTAssertNotNil(history.notificationError)
+            let retry = try XCTUnwrap(timer.armedAt, "Failed read left the next reminder without a wake-up")
+            XCTAssertGreaterThan(retry, clock.now)
+            XCTAssertLessThanOrEqual(retry.timeIntervalSince(clock.now), 60)
+            clock.now = retry
+        }
+        lock.release()
+        clock.now = max(clock.now, start.addingTimeInterval(121))
+        await wake(history, timer)
+        XCTAssertNil(history.notificationError)
+        XCTAssertEqual(catchUpAlerts(fake), ["B"])
+        XCTAssertNil(timer.armedAt)
+        await history.reconcileReminders().value
+        XCTAssertEqual(catchUpAlerts(fake), ["B"])
+    }
+
     /// P1. Notifications are off at the first reminder's due time and back on while VoiceApp runs. On
     /// eb6ea24 the timer was cancelled the moment it saw "off", so VoiceApp never woke for the next one.
     func testTimerKeepsRunningWhileNotificationsAreOffAndTheNextReminderStillWakesVoiceApp() async throws {
