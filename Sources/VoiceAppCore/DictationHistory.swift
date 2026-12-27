@@ -38,6 +38,7 @@ public final class DictationHistory: ObservableObject {
     private let notificationEvents: NotificationCenter
     private let wakeEvents: NotificationCenter
     private let reminderTimer: any ReminderTimer
+    private var nextReminderWake: Date?
     private var clockObservers: [NSObjectProtocol] = []
     private var wakeObservers: [NSObjectProtocol] = []
     /// Wake a moment after the due time. A timer that fires a hair early finds the due time not reached
@@ -545,12 +546,20 @@ public final class DictationHistory: ObservableObject {
         defer { reminderPasses += 1 }
         do {
             // Only notes that carry a reminder matter here, however many notes exist.
-            let notes = try await repository.notes(query: "", remindersOnly: true, limit: .max)
+            let notes: [VoiceNote]
+            do {
+                notes = try await repository.notes(query: "", remindersOnly: true, limit: .max)
+            } catch {
+                // A failed refresh must not postpone an earlier wake that is still pending.
+                let retry = now().addingTimeInterval(30)
+                armReminderTimer(at: min(nextReminderWake ?? retry, retry))
+                throw error
+            }
             notificationError = nil
             let active = notes.filter(\.hasActiveReminder)
             guard !active.isEmpty else {
                 reminderAuthorization = .authorized
-                reminderTimer.cancel()
+                armReminderTimer(at: nil)
                 await reminders.removeOrphans(notes: active)
                 return
             }
@@ -579,11 +588,13 @@ public final class DictationHistory: ObservableObject {
     /// One timer for the next due time. It tops up the 60-request window, alerts for a reminder macOS was
     /// never given, and keeps running whether or not notifications are on.
     private func armReminderTimer(at next: Date?) {
+        nextReminderWake = next
         guard let next else {
             reminderTimer.cancel()
             return
         }
         reminderTimer.arm(at: next.addingTimeInterval(Self.reminderWakeDelay)) { [weak self] in
+            self?.nextReminderWake = nil
             self?.reconcileReminders()
         }
     }
