@@ -168,7 +168,7 @@ final class DictationControlTests: XCTestCase {
         var paste: DictationController.Paste = { _, _, _, _ in XCTFail("Unexpected paste") }
         let controller = DictationController(modelManager: model, history: history,
             dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
-            recorder: CancellationRecorder(), defaults: defaults, microphoneGranted: { true },
+            recorder: CancellationRecorder(), hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
             microphoneUndetermined: { false }, frontmostApplication: { nil },
             paste: { text, target, keep, validate in try await paste(text, target, keep, validate) })
         try await body(controller, history, repository, model, correction, { paste = $0 })
@@ -193,7 +193,7 @@ final class DictationControlTests: XCTestCase {
             var pastes = 0
             let controller = DictationController(modelManager: model, history: history,
                 dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
-                recorder: recorder, defaults: defaults, microphoneGranted: { true },
+                recorder: recorder, hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }), defaults: defaults, microphoneGranted: { true },
                 microphoneUndetermined: { false }, frontmostApplication: { nil },
                 paste: { _, _, _, _ in pastes += 1 })
             let monitor = ModifierHotkeyMonitor(keys: { (.none, .none) })
@@ -249,6 +249,7 @@ final class DictationControlTests: XCTestCase {
 
 @MainActor
 private final class CancellationRecorder: AudioRecording {
+    let microphoneLevel: Float = 0
     var onInterrupted: ((String) -> Void)?
     var stops = 0
     func start() throws {}

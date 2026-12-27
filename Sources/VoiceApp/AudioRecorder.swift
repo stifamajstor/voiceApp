@@ -5,6 +5,7 @@ import Foundation
 
 @MainActor
 protocol AudioRecording: AnyObject {
+    var microphoneLevel: Float { get }
     var onInterrupted: ((String) -> Void)? { get set }
     func start() throws
     @discardableResult func stop() -> [Float]
@@ -61,6 +62,14 @@ final class AudioRecorder: AudioRecording {
     }
 
     var isRecording: Bool { engine != nil }
+    var microphoneLevel: Float { sink?.microphoneLevel ?? 0 }
+
+    nonisolated static func normalizedMicrophoneLevel(_ samples: UnsafeBufferPointer<Float>) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        let energy = samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)
+        guard energy.isFinite else { return 0 }
+        return min(1, max(0, (20 * log10(max(sqrt(energy), 0.000_1)) + 60) / 60))
+    }
 
     func start() throws {
         guard engine == nil else { throw RecorderError.alreadyRecording }
@@ -165,6 +174,13 @@ private final class CaptureSink: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
     private var finished = false
+    private var latestLevel: Float = 0
+
+    var microphoneLevel: Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestLevel
+    }
 
     // Only touched from the (serial) tap callback.
     private let monoFormat: AVAudioFormat
@@ -287,8 +303,12 @@ private final class CaptureSink: @unchecked Sendable {
 
     private func append(_ chunk: UnsafeBufferPointer<Float>) {
         guard chunk.count > 0 else { return }
+        let level = AudioRecorder.normalizedMicrophoneLevel(chunk)
         lock.lock()
-        if !finished { samples.append(contentsOf: chunk) }
+        if !finished {
+            samples.append(contentsOf: chunk)
+            latestLevel = level
+        }
         lock.unlock()
     }
 }

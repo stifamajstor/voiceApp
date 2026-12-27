@@ -135,6 +135,7 @@ struct SettingsView: View {
             .toggleStyle(.switch)
 
             CleanupSection()
+            DictationHUDSettings()
 
             DictionarySection()
 
