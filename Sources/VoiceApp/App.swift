@@ -177,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         termination?.requestQuit { NSApp.terminate(nil) }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        TextInserter.flushPendingRestore()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Call NSApp.terminate from an AppKit event, never a main-actor task or main-queue block:
         // AppKit would wait there and prevent the queue-draining task from replying.

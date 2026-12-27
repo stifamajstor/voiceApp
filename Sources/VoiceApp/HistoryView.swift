@@ -56,6 +56,11 @@ struct HistoryView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        if record.rawText != record.finalText {
+                            Button("Copy original") { TextInserter.copy(record.rawText) }
+                                .buttonStyle(NeonButtonStyle())
+                                .help("Copy the transcript before dictionary, cleanup and cloud edits")
+                        }
                         Button {
                             TextInserter.copy(record.finalText)
                         } label: {

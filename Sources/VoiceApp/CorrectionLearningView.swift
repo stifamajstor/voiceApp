@@ -157,17 +157,16 @@ final class CorrectionLearningWindowController: NSObject, ObservableObject, NSWi
             return
         }
         if statusPanel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 48),
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let panel = NonActivatingPanel(size: NSSize(width: 440, height: 48))
             panel.contentView = NSHostingView(rootView: ObservationStatusView(learning: learning, openReview: { [weak self] in self?.showReview() }))
-            panel.level = .floating
-            panel.hidesOnDeactivate = false
-            panel.isReleasedWhenClosed = false
-            if let frame = NSScreen.main?.visibleFrame {
-                panel.setFrameOrigin(NSPoint(x: frame.midX - 220, y: frame.minY + 28))
-            }
             statusPanel = panel
         }
-        statusPanel?.orderFrontRegardless()
+        guard let panel = statusPanel else { return }
+        let hudPosition = UserDefaults.standard.string(forKey: DictationHUDController.positionKey)
+        let position: HUDPosition = hudPosition == HUDPosition.top.rawValue ? .bottom : .top
+        if let frame = NSScreen.main?.visibleFrame {
+            panel.setFrame(position.frame(size: panel.frame.size, in: frame), display: true)
+        }
+        panel.orderFrontRegardless()
     }
 }

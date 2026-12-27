@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import VoiceAppCore
 
 @MainActor
@@ -14,12 +15,16 @@ struct SpanAccessibilityAccess {
     var watch: (pid_t, AXUIElement, @escaping (Event) -> Void) -> (() -> Void)?
 
     static var live: Self {
-        Self(trusted: { AXIsProcessTrusted() },
+        Self(trusted: { AXIsProcessTrusted() && !IsSecureEventInputEnabled() },
             frontmostProcessID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
             attribute: { element, name in
                 guard AXUIElementSetMessagingTimeout(element, 0.1) == .success else { return nil }
                 var result: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+                let status = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+                if name == kAXSubroleAttribute, status == .attributeUnsupported || status == .noValue {
+                    return "" as CFString
+                }
+                guard status == .success else { return nil }
                 return result
             }, parameter: { element, name, parameter in
                 guard AXUIElementSetMessagingTimeout(element, 0.1) == .success else { return nil }
@@ -47,6 +52,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
         let element: AXUIElement
         let start: Int
         let length: Int
+        let expectedDocumentLength: Int
         let anchor: AXTextMarker
     }
 
@@ -79,11 +85,14 @@ final class PastedSpanAccessibility: PastedSpanObserving {
               access.trusted(), access.frontmostProcessID() == processID,
               let element = focusedElement(processID), safeField(element),
               let selection = selection(element), selection.location >= 0,
-              selection.length >= 0, selection.location <= Int.max - utf16Length,
+              let before = documentLength(element), selection.location <= before,
+              selection.length >= 0, selection.length <= before - selection.location,
+              before - selection.length <= Int.max - utf16Length,
               let anchor = marker(element, at: selection.location), valid(anchor, in: element),
               index(anchor, in: element) == selection.location else { stop(); return false }
         let prepared = Prepared(processID: processID, element: element,
-            start: selection.location, length: utf16Length, anchor: anchor)
+            start: selection.location, length: utf16Length,
+            expectedDocumentLength: before - selection.length + utf16Length, anchor: anchor)
         self.prepared = prepared
         cancelNotifications = access.watch(processID, element) { [weak self] event in
             guard let self else { return }
@@ -99,13 +108,14 @@ final class PastedSpanAccessibility: PastedSpanObserving {
     }
 
     func confirmPaste(_ text: String) -> Bool {
-        guard let prepared, text.utf16.count == prepared.length,
+        guard changed, let prepared, text.utf16.count == prepared.length,
               contextIsSafe(), valid(prepared.anchor, in: prepared.element),
               index(prepared.anchor, in: prepared.element) == prepared.start,
               selection(prepared.element) == NSRange(location: prepared.start + prepared.length, length: 0),
               let end = marker(prepared.element, at: prepared.start + prepared.length),
               valid(end, in: prepared.element), index(end, in: prepared.element) == prepared.start + prepared.length,
-              let documentLength = documentLength(prepared.element) else { return false }
+              let documentLength = documentLength(prepared.element),
+              documentLength == prepared.expectedDocumentLength else { return false }
         let markers = AXTextMarkerRangeCreate(nil, prepared.anchor, end)
         verified = Verified(prepared: prepared, markers: markers, documentLength: documentLength)
         guard let range = safeRange(), read(range: range) == text else { verified = nil; return false }
@@ -114,7 +124,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
     }
 
     func poll() -> PastedSpanSample {
-        guard let prepared, withinWindow, access.trusted(), access.frontmostProcessID() == prepared.processID else { return .unavailable }
+        guard verified != nil, contextIsSafe() else { return .unavailable }
         guard changed else { return .unchanged }
         guard let range = safeRange() else { return .unavailable }
         changed = false
@@ -167,6 +177,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
 
     private func read(range: NSRange) -> String? {
         guard let verified, withinWindow, contextIsSafe(),
+              let focused = focusedElement(verified.prepared.processID), CFEqual(focused, verified.prepared.element),
               access.trusted(), access.frontmostProcessID() == verified.prepared.processID, withinWindow,
               let text = access.parameter(verified.prepared.element, kAXStringForTextMarkerRangeParameterizedAttribute, verified.markers) as? String,
               text.utf16.count == range.length, withinWindow else { return nil }
@@ -183,7 +194,7 @@ final class PastedSpanAccessibility: PastedSpanObserving {
 
     private func safeField(_ element: AXUIElement) -> Bool {
         let role = access.attribute(element, kAXRoleAttribute) as? String
-        let subrole = access.attribute(element, kAXSubroleAttribute) as? String
+        guard let subrole = access.attribute(element, kAXSubroleAttribute) as? String else { return false }
         return (role == kAXTextFieldRole || role == kAXTextAreaRole)
             && subrole != kAXSecureTextFieldSubrole && access.editable(element)
     }

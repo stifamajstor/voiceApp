@@ -95,6 +95,10 @@ final class SelectionPreviewController: ObservableObject {
     func toggleRecording() {
         if case .recording = phase { finishRecording(); return }
         guard !isBusy, canBeginCapture() else { return }
+        if case .preview = phase {
+            message = "Paste or cancel this preview before recording another instruction."
+            return
+        }
         cancel()
         do { beginRecording(source: try dependencies.captureSelection()) }
         catch { phase = .unavailable(error.localizedDescription); present() }

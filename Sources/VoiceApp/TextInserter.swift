@@ -163,7 +163,7 @@ enum TextInserter {
         return pasteboard.changeCount
     }
 
-    private static func flushPendingRestore() {
+    static func flushPendingRestore() {
         guard let pending else { return }
         self.pending = nil
         pending.task.cancel()

@@ -6,6 +6,32 @@ import XCTest
 
 @MainActor
 final class PastedSpanAccessibilityTests: XCTestCase {
+    func testUnrelatedChangeAndWrongDocumentLengthCannotAuthorizeARead() {
+        let fixture = SpanAccessibilityFixture()
+        let observer = PastedSpanAccessibility(access: fixture.access)
+        defer { observer.stop() }
+        XCTAssertTrue(observer.prepare(processID: 123, utf16Length: fixture.paste.utf16.count))
+        fixture.selected.location += fixture.paste.utf16.count
+        fixture.event?(.textChanged)
+        XCTAssertFalse(observer.confirmPaste(fixture.paste))
+        XCTAssertTrue(fixture.reads.isEmpty)
+    }
+
+    func testFieldSwitchDuringFinalSelectionCheckDoesNotReadTheOldField() {
+        let fixture = SpanAccessibilityFixture()
+        let observer = verifiedObserver(fixture)
+        defer { observer.stop() }
+        var selections = 0
+        fixture.metadataRead = { name in
+            guard name == kAXSelectedTextRangeAttribute else { return }
+            selections += 1
+            if selections == 3 { fixture.focused = AXUIElementCreateApplication(789) }
+        }
+        fixture.event?(.textChanged)
+        XCTAssertEqual(observer.poll(), .unavailable)
+        XCTAssertEqual(fixture.reads.count, 1)
+    }
+
     func testMovingCaretOverUnrelatedTextIsNotProofOfPaste() {
         let fixture = SpanAccessibilityFixture()
         let observer = PastedSpanAccessibility(access: fixture.access)
