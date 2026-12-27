@@ -22,6 +22,14 @@ POLICY = "(version 1) (allow default) (deny network*)"
 SCORING = "nfc-casefold-word-v1; literal-case-sensitive-term-v1; aligned-new-errors-v1"
 
 
+SYNTHETIC_CORPUS = "Synthetic macOS say; Samantha/Anna/Lana at 175 wpm; white noise 10 dB SNR; v1"
+
+
+def corpus_label(label):
+    # A custom manifest's free-form notes may contain dictated or identifying text.
+    return SYNTHETIC_CORPUS if label == SYNTHETIC_CORPUS else "operator-supplied local corpus"
+
+
 class BenchmarkError(Exception):
     pass
 
@@ -176,6 +184,17 @@ def aggregate(manifest, saved):
     require(saved.get("scoring") == SCORING, "Saved outputs use different scoring rules.")
     clips = {c["id"]: c for c in manifest["clips"]}
     require(saved.get("runs"), "Saved outputs contain no runs.")
+    context = dict(saved["context"])
+    context["corpus"] = corpus_label(context.get("corpus"))
+    repeats = context.get("repeats_per_variant")
+    if repeats is not None:
+        require(type(repeats) is int and 0 < repeats <= len(saved["runs"]), "Incomplete repetitions.")
+        variants = {"baseline"}
+        if context.get("compare_warmup", any(run["variant"] == "silence_warmup" for run in saved["runs"])):
+            variants.add("silence_warmup")
+        expected = {(variant, repeat) for variant in variants for repeat in range(repeats)}
+        actual = [(run["variant"], run["repeat"]) for run in saved["runs"]]
+        require(len(expected) == len(actual) and set(actual) == expected, "Missing or duplicate run.")
     groups, timings, resources = {}, {}, {}
     for run in saved["runs"]:
         require(run["output"].get("buildMode") == "release", "Measurements require a release worker.")
@@ -267,7 +286,7 @@ def aggregate(manifest, saved):
                     "gain_exceeds_baseline_spread": -statistics.median(deltas) > spread,
                     "decision": "inconclusive until editor arrival, resource and p95 gates pass"}
     return {"version": 1, "status": "incomplete" if empty_count else "complete",
-            "engine": saved["engine"], "context": saved["context"],
+            "engine": saved["engine"], "context": context,
             "scoring": SCORING, "corpus_digest": saved["corpus_digest"], "runs": len(saved["runs"]),
             "failed_runs": 0, "failed_transcriptions": empty_count, "groups": groups,
             "timings_ms": {key: distribution(values) for key, values in sorted(timings.items())},
@@ -372,7 +391,7 @@ def command_run(args):
                             "boosting": "library defaults vs rescue disabled and minSimilarity 0.85; shared CTC inference",
                             "dictionary_budget": "production default", "cloud": "disabled",
                             "first_clip_length": args.first_length},
-               "corpus": manifest.get("provenance", "operator-supplied local corpus"),
+               "corpus": corpus_label(manifest.get("provenance")), "compare_warmup": args.compare_warmup,
                "unique_clips": len(manifest["clips"]), "repeats_per_variant": args.repeats}
     saved = {"version": 1, "engine": args.engine, "context": context, "scoring": SCORING,
              "corpus_digest": digest(manifest), "runs": []}
@@ -418,7 +437,7 @@ def main():
     except BenchmarkError as error:
         print(json.dumps({"status": "failed", "failed_runs": 1, "message": str(error)}), file=sys.stderr)
         return 1
-    except (KeyError, TypeError, ValueError, OSError):
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError):
         # Do not echo input, paths, library diagnostics, or dictated content on failure.
         print(json.dumps({"status": "failed", "failed_runs": 1,
                           "message": "Benchmark input or execution failed; no aggregate is valid."}), file=sys.stderr)

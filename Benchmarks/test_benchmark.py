@@ -116,6 +116,24 @@ class CorpusTests(unittest.TestCase):
         with self.assertRaises(b.BenchmarkError):
             b.aggregate(manifest, saved)
 
+    def test_corpus_description_cannot_echo_private_manifest_notes(self):
+        manifest = self.load()
+        saved = self.saved(manifest)
+        saved["context"]["corpus"] = "PRIVATE_SYNTHETIC_PROVENANCE"
+        result = b.aggregate(manifest, saved)
+        self.assertNotIn("PRIVATE_SYNTHETIC_PROVENANCE", json.dumps(result))
+
+    def test_missing_and_duplicate_repetitions_do_not_score(self):
+        manifest = self.load()
+        saved = self.saved(manifest)
+        saved["context"]["repeats_per_variant"] = 2
+        saved["runs"][0]["repeat"] = 0
+        with self.assertRaises(b.BenchmarkError):
+            b.aggregate(manifest, saved)
+        saved["runs"] *= 2
+        with self.assertRaises(b.BenchmarkError):
+            b.aggregate(manifest, saved)
+
     def test_changed_audio_invalidates_saved_outputs(self):
         manifest = self.load()
         saved = self.saved(manifest)

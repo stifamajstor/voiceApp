@@ -11,7 +11,7 @@ import random
 import sys
 import wave
 
-from benchmark import BenchmarkError, offline, private_destination
+from benchmark import BenchmarkError, SYNTHETIC_CORPUS, offline, private_destination
 
 
 DICTIONARY = [
@@ -110,7 +110,7 @@ def main():
                               "audio": path.name, "reference": reference, "transcript": transcript or reference,
                               "targets": targets, "protected": protected, "tags": tags})
             converted.unlink()
-    manifest = {"version": 1, "provenance": "Synthetic macOS say; Samantha/Anna/Lana at 175 wpm; white noise 10 dB SNR; v1",
+    manifest = {"version": 1, "provenance": SYNTHETIC_CORPUS,
                 "dictionary": DICTIONARY, "clips": clips}
     path = output / "manifest.json"
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")

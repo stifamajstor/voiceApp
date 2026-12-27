@@ -35,7 +35,7 @@ python3 Benchmarks/benchmark.py run --manifest /private/tmp/voiceapp-corpus/mani
 python3 Benchmarks/benchmark.py rescore --manifest /private/tmp/voiceapp-corpus/manifest.json --outputs /private/tmp/voiceapp-run/outputs.json
 ```
 
-Private files use mode `0600`; newly created private directories use `0700`. Existing destinations and destinations inside Git worktrees are rejected. Worker's temporary audio and text files are deleted when it exits. Run `rescore` twice on the same saved output for byte-identical aggregate JSON. Rescoring checks the manifest, audio file hashes, and scoring version. It does not transcribe again. References, clip contents, and saved transcripts are never printed. FluidAudio transcript logging is disabled before inference. Worker console output is discarded. The macOS sandbox denies all network operations in synthesis and worker subprocesses. No provider mode is included. A separate, explicitly authorized provider experiment must use safe examples.
+Private files use mode `0600`; newly created private directories use `0700`. Existing destinations and destinations inside Git worktrees are rejected. Worker's temporary audio and text files are deleted when it exits. Run `rescore` twice on the same saved output for byte-identical aggregate JSON. Rescoring checks the manifest, audio file hashes, and scoring version. It does not transcribe again. References, clip contents, and saved transcripts are never printed. FluidAudio transcript logging is disabled before inference. Worker console output is discarded. The macOS sandbox denies all network operations in synthesis and worker subprocesses. Provider checks use a separate opt-in test with fixed synthetic sentences.
 
 Keep approved human clips outside Git and supply them explicitly. Do not copy daily dictations, user history, or private recordings into the synthetic corpus.
 
@@ -77,4 +77,14 @@ Warm-up comparisons report paired per-run medians and the spread of baseline med
 
 The manifest owns the corpus and dictionary. The Swift worker owns inference and measured matching. The Python command owns validation, repetition, saved artifacts, and scoring. This keeps the installed app and its mutable state outside the experiment. A Swift-only implementation would duplicate the corpus/scoring utilities or add them to app code. The small Python command instead uses only the standard library.
 
-The worker calls FluidAudio's local-only loader and the same `CorrectionMatcher` used by VoiceApp. It does not introduce model-manager, recorder, or dictionary behavior changes. Build dependencies stay in `Package.swift`. Benchmarks use their own files and output destinations, so other issue work can proceed independently. This worker performs the implementation itself; the parent owns integration and independent recheck.
+The worker calls FluidAudio's local-only loader and the same `CorrectionMatcher` used by VoiceApp. It does not introduce model-manager, recorder, or dictionary behavior changes. Build dependencies stay in `Package.swift`.
+
+## Optional provider check
+
+The offline command never sends a corpus to a provider. To test cloud correction separately, supply a dedicated key through the local environment variable `VOICEAPP_SYNTHETIC_API_KEY`. With that variable set, the following opt-in test sends up to eight hardcoded synthetic sentences to the selected provider. It uses the app's normal request deadline, model default and validator. Provider charges may apply.
+
+```sh
+VOICEAPP_SYNTHETIC_PROVIDER=openai swift test --filter DictationCleanupTests.testOptInSyntheticProviderQuality
+```
+
+Choose `anthropic` for the other provider. The test checks two intended changes and six controls, including negation, uncertainty and multilingual speech. It prints aggregate counts, median and nearest-rank p95 latency. A fallback or skipped request fails the quality check. An ordinary test run skips this test. Never place a key in a manifest, command argument, report or commit.

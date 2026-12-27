@@ -4,7 +4,7 @@ No production speed or correction change is justified by these runs. The benchma
 
 ## Reproduce
 
-The implementation is commit `37fa21a`, based on `e26fe9b`. The worker binary SHA-256 is `6d6382be0f2cb0eec7f2041795f2716222023a51b9249978fa774d14580912c4`. These runs used an Apple M1 Pro, 10 CPU cores, 16 GiB RAM, macOS 26.6.2, Swift 6.2.3, release optimization, FluidAudio 0.17.4 at `21493f8dac5a97e65742e6ff26f42f164c2fda0f`, and GRDB 7.12.0. No models or dependencies were downloaded. Swift dependencies and binary artifacts were copied from existing local caches before the isolated build.
+The measurements used the original benchmark implementation from `37fa21a`, based on `e26fe9b`. The worker binary SHA-256 is `6d6382be0f2cb0eec7f2041795f2716222023a51b9249978fa774d14580912c4`. These runs used an Apple M1 Pro, 10 CPU cores, 16 GiB RAM, macOS 26.6.2, Swift 6.2.3, release optimization, FluidAudio 0.17.4 at `21493f8dac5a97e65742e6ff26f42f164c2fda0f`, and GRDB 7.12.0. No models or dependencies were downloaded. Swift dependencies and binary artifacts were copied from existing local caches before the isolated build.
 
 ```sh
 swift build -c release -j 2 --disable-automatic-resolution --skip-update --product DictationBenchmarkWorker
@@ -96,11 +96,11 @@ The default's additional 19 hits over current matching came with 1138 new false 
 
 | Issue | Remaining checklist work |
 | --- | --- |
-| #15 | Checklist items 1 to 3 have local synthetic evidence. Item 4's default privacy checks pass; an explicit safe-provider runner is not included and no provider test ran under this task's network-call restriction. Parent integration/recheck remains. Approved representative human clips are needed before treating synthetic accuracy as everyday dictation quality. |
+| #15 | All four saved experiments rescored identically. A separate opt-in synthetic provider test is now available. Live provider quality remains unverified. Approved representative human clips are needed before treating synthetic accuracy as everyday dictation quality. |
 | #11, checklist item 1 | Actual key-release, cloud-completion, paste-dispatch, and editor-arrival timestamps; controlled app cold/warm and short/long runs. This benchmark measures recognition and dictionary completion only. |
 | #11, checklist item 2 | Recorder-preparation and incremental-transcription comparisons. Silence warm-up was measured and was not adopted. No idle-recording candidate was introduced. |
 | #11, checklist item 3 | A candidate gain above baseline variation without a p95 regression, plus real first/last words, cancellation, peak/total memory, idle CPU, and microphone-release checks. No candidate passed; no production change was kept. |
-| #11, checklist item 4 | Timings and the measured limiting stage are recorded. Keep the performance goal open for a decision. A Whisper regression run is also missing: no compiled Whisper weights were found in VoiceApp's model store, and downloads were prohibited. |
+| #11, checklist item 4 | Timings and the measured limiting stage are recorded. Keep the performance goal open for a decision. A Whisper regression run is also missing: no compiled Whisper weights were available locally. |
 | #2, checklist item 1 | The clean/noisy English, German, and Croatian synthetic comparison is complete. Representative human mishearings are still needed before treating these gaps as everyday recognition defects. |
 | #2, checklist item 2 | Demonstrate adding, editing, and deleting an alias in Settings affects the next dictation without relaunch. Matcher snapshots do not prove Settings behavior. No production alias or number rule was added. |
 | #2, checklist item 3 | Actual release-to-paste comparison after integration. Existing production-budget matching passed the corpus without new false edits or timeouts. No new deterministic correction change was proposed. |
