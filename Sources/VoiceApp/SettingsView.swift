@@ -104,6 +104,8 @@ struct SettingsView: View {
             }
             .toggleStyle(.switch)
 
+            CleanupSection()
+
             DictionarySection()
 
             CorrectionSection()
@@ -139,6 +141,31 @@ struct SettingsView: View {
         .tint(Theme.neon)
         .preferredColorScheme(.dark)
         .frame(width: 540, height: 640)
+    }
+}
+
+private struct CleanupSection: View {
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .pushToTalk)) private var hold = DictationCleanupMode.verbatim
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .toggle)) private var toggle = DictationCleanupMode.verbatim
+
+    var body: some View {
+        Section {
+            modePicker("Push to talk", selection: $hold)
+            modePicker("Toggle to talk", selection: $toggle)
+        } header: {
+            SectionTitle("Speech cleanup")
+        } footer: {
+            Text("Remove clear fillers and accidental repetitions on this Mac. Notes keep their wording. Dictionary and cloud correction settings are separate.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private func modePicker(_ title: String, selection: Binding<DictationCleanupMode>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Keep original phrasing").tag(DictationCleanupMode.verbatim)
+            Text("Remove fillers and stutters").tag(DictationCleanupMode.removeFillers)
+        }
     }
 }
 

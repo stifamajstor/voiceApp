@@ -33,14 +33,13 @@ public enum DictationCleanup {
         guard mode == .removeFillers,
               text.utf8.count <= CloudCorrectionConfig.maxTranscriptUTF8Bytes,
               CorrectionEditValidator.wordTokens(in: text).count <= CloudCorrectionConfig.maxTranscriptWords else { return unchanged }
-        // Literal mentions need quotation or intent understanding, so leave those utterances alone.
-        guard DictationTextSafety.matches(#"(?i)\b(type|say|word|literal|print|echo|called|named|write|string|variable|token|sage|sag|schreib|schreibe|wort|wörtlich|befehl|reci|riječ|doslovno|upiši|napiši)\b"#, in: text).isEmpty else {
-            return unchanged
-        }
-
         var result = text
         var protected = protectedRanges.map { NSRange($0, in: text) }
         var literals = DictationTextSafety.literalRanges(in: text)
+        // A literal cue protects the following phrase without disabling cleanup earlier in the recording.
+        literals += DictationTextSafety.matches(
+            #"(?i)\b(?:type|say|word|literal|print|echo|called|named|write|string|variable|token|sage|sag|schreib|schreibe|wort|wörtlich|befehl|reci|riječ|doslovno|upiši|napiši)\b[^.!?\r\n]*"#,
+            in: text)
         var editCount = 0
 
         func remove(_ candidates: [NSRange]) {
@@ -69,9 +68,15 @@ public enum DictationCleanup {
         remove(DictationTextSafety.matches(#"(?i), +(?:um|uh|erm|ähm|äh),(?= )"#, in: result))
         remove(DictationTextSafety.matches(#"(?i)(?<= )(?:um|uh|erm|ähm|äh), +"#, in: result))
 
-        let stutter = try! NSRegularExpression(pattern: #"\b(need|want|the|to|a|an|for|from|with|my|your|our) +\1\b"#)
+        // English cues avoid treating the German preposition "um" as a hesitation.
+        remove(DictationTextSafety.matches(
+            #"(?i)(?<= )(?:um|uh|erm) +(?=(?:the|we|you|they|please|this|that|my|our|your|a|an|to|with|for|and|but|can|could|would)\b)"#,
+            in: result))
+
+        let stutter = try! NSRegularExpression(pattern: #"\b(need|want|might|the|to|a|an|for|from|with|my|your|our) +\1\b"#)
         for _ in 0..<4 {
             let matches = stutter.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
+            if matches.isEmpty { break }
             remove(matches.map { NSRange(location: $0.range.location, length: $0.range.length - $0.range(at: 1).length) })
         }
 

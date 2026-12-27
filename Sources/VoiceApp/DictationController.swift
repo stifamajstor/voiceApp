@@ -18,6 +18,7 @@ final class DictationController: ObservableObject {
     static let maximumDuration: TimeInterval = 300
     private static let errorDisplayDuration: Duration = .seconds(3)
 
+    private var cleanupMode: DictationCleanupMode = .verbatim
     private var recordingAppBundleID: String?
     private var recordingAppName: String?
 
@@ -139,6 +140,7 @@ final class DictationController: ObservableObject {
 
         errorClearTask?.cancel()
         let app = NSWorkspace.shared.frontmostApplication
+        cleanupMode = .saved(for: trigger)
         recordingAppBundleID = app?.bundleIdentifier
         recordingAppName = app?.localizedName
         session.beginRecording(trigger: trigger)
@@ -224,6 +226,7 @@ final class DictationController: ObservableObject {
                 modelID: modelID,
                 durationSeconds: durationSeconds,
                 destination: destination,
+                cleanupMode: cleanupMode,
                 willCorrect: {
                     self.session.beginCorrecting()
                     self.state = self.session.state
