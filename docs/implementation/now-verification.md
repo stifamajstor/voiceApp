@@ -2,6 +2,8 @@
 
 Local revision `507edab` compared with `e26fe9b` on macOS 26.6.2, Apple M1 Pro, 16 GB, Swift 6.2.3. See the [Now milestone](https://github.com/stifamajstor/voiceApp/milestone/2) for the acceptance criteria. This is a local candidate. Hosted CI, interaction review and real-device acceptance are still open.
 
+The recording indicator changed after this test run. The [current design](hud-selection.md) replaces the result panel described below with a waveform that disappears on release.
+
 ## Trying the candidate
 
 The local build shares the installed app’s settings and database. Opening it can migrate the search indexes. Use a disposable macOS profile for isolated testing. Ad-hoc signing can require granting Accessibility again. The build was packaged without installing it.

@@ -185,10 +185,10 @@ final class DictationControlTests: XCTestCase {
         }
     }
 
-    func testCleanupFollowsTheRecordingShortcutAndHUDMatchesDeliveryAndHistory() async throws {
+    func testReleaseHidesIndicatorBeforeTranscriptionAndKeepsCleanedDeliveryAndOriginalHistory() async throws {
         try await withController(cleanHold: true) { controller, history, repository, model, correction, setPaste in
-            let raw = "Um, I need need help with this."
-            let cleaned = "I need help with this."
+            let raw = "Ah, I still see um those those words inside of the transcription."
+            let cleaned = "I still see those words inside of the transcription."
             model.transcript = raw
             var pasted: [String] = []
             setPaste { text, _, _, validate in
@@ -197,19 +197,23 @@ final class DictationControlTests: XCTestCase {
             }
             for (trigger, expected) in [(CaptureTrigger.pushToTalk, cleaned), (.toggle, raw)] {
                 controller.beginRecording(trigger: trigger)
-                XCTAssertEqual(controller.hud.phase, .recording)
-                controller.finishRecording()
+                let indicator = try XCTUnwrap(controller.hud.panel)
+                XCTAssertTrue(indicator.isVisible)
+                if trigger == .pushToTalk { controller.pushToTalkUp() }
+                else { controller.finishRecording() }
+                XCTAssertFalse(indicator.isVisible)
+                XCTAssertNil(controller.hud.panel)
                 await controller.transcriptionTask?.value
                 await history.pendingSave?.value
                 XCTAssertEqual(controller.state, .idle)
-                XCTAssertEqual(controller.hud.phase, .finished(DictationReview(original: raw, final: expected)))
+                XCTAssertFalse(indicator.isVisible)
+                XCTAssertNil(controller.hud.panel)
                 let records = try await repository.records(query: "", limit: 1)
                 XCTAssertEqual(records.first?.rawText, raw)
                 XCTAssertEqual(records.first?.finalText, expected)
             }
             XCTAssertEqual(pasted, [cleaned, raw])
             XCTAssertEqual(correction.requests, 2)
-            controller.hud.dismiss()
         }
     }
 
@@ -240,7 +244,7 @@ final class DictationControlTests: XCTestCase {
         let controller = DictationController(modelManager: model, history: history,
             dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
             recorder: CancellationRecorder(),
-            hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }),
+            hud: DictationHUDController(defaults: defaults, screen: { NSRect(x: 0, y: 0, width: 800, height: 600) }),
             defaults: defaults, microphoneGranted: { true },
             microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { destination },
             paste: { text, target, keep, validate in try await paste(text, target, keep, validate) })
@@ -267,7 +271,7 @@ final class DictationControlTests: XCTestCase {
             let controller = DictationController(modelManager: model, history: history,
                 dictionary: UserDictionary(repository: repository), cloudCorrection: correction,
                 recorder: recorder,
-                hud: DictationHUDController(defaults: defaults, presentsPanel: false, allowsText: { true }),
+                hud: DictationHUDController(defaults: defaults, screen: { NSRect(x: 0, y: 0, width: 800, height: 600) }),
                 defaults: defaults, microphoneGranted: { true },
                 microphoneUndetermined: { false }, frontmostApplication: { nil }, repasteDestination: { nil },
                 paste: { _, _, _, _ in pastes += 1 })

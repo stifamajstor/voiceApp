@@ -1,26 +1,8 @@
 import AppKit
 import ApplicationServices
-import Carbon.HIToolbox
-import VoiceAppCore
 
 @MainActor
 enum FocusPrivacy {
-    /// Reads only focus metadata. Ordinary dictation never requests selected text or field values.
-    static func allowsHUDText(defaults: UserDefaults = .standard) -> Bool {
-        guard !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
-              let app = NSWorkspace.shared.frontmostApplication,
-              let bundleID = app.bundleIdentifier else { return false }
-        let excluded = (defaults.stringArray(forKey: DictationHUDController.excludedAppsKey) ?? [])
-            + (defaults.stringArray(forKey: CloudCorrectionService.excludedBundleIDsKey) ?? [])
-        guard !excluded.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) else { return false }
-        let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, 0.15)
-        guard let element = elementAttribute(application, kAXFocusedUIElementAttribute),
-              let role = attribute(element, kAXRoleAttribute) as? String else { return false }
-        return role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole
-            ? !isSecure(element) : false
-    }
-
     static func isSecure(_ element: AXUIElement) -> Bool {
         guard let subrole = attribute(element, kAXSubroleAttribute) as? String else {
             // Text areas often omit a subrole. Secure event input remains an independent guard.

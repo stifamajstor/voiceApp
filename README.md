@@ -83,11 +83,11 @@ Modifier push-to-talk has a short hold delay. Combining that modifier with anoth
 
 Recordings shorter than **0.3 seconds** are discarded. Recording stops automatically after **5 minutes**. New recordings wait until the current transcription, correction and paste finish. During the cloud pass the menu shows **Correcting…**; a shortcut press gives the error sound (when feedback sounds are enabled). Note shortcuts follow the same busy rule.
 
-## Review and clean up speech
+## Speech cleanup and recording indicator
 
-In **Settings → Speech cleanup**, choose **Remove fillers and stutters** independently for push-to-talk and toggle. Both start off. Cleanup runs locally after the dictionary and before optional cloud correction. It removes clear hesitations and repetitions such as “I need need help”. It leaves notes alone. Cloud correction can use the current sentence to resolve a likely mishearing such as “open Finder on my make”. Both features can make mistakes.
+In **Settings → Speech cleanup**, choose **Remove fillers and stutters** independently for push-to-talk and toggle. Both start off. Cleanup runs locally after the dictionary and before optional cloud correction. It removes common hesitations and accidental repetitions. For example, “Ah, I still see um those those words” becomes “I still see those words”. It keeps quoted speech and emphasis such as “very, very”. It leaves notes alone. Cloud correction can use the current sentence to resolve a likely mishearing such as “open Finder on my make”. Both features can make mistakes.
 
-The **Dictation panel** shows mic activity, progress and the result without taking keyboard focus. Move it or turn it off in Settings. Use **Show original** to compare and **Copy original** to recover the raw transcript without undoing edits in another app. The panel hides transcript text for secure fields, unavailable focus metadata and apps excluded from cloud correction. With history enabled you can also copy the original later in History.
+The **Recording indicator** shows a small waveform that responds to the microphone and lets clicks pass through. It disappears when recording stops. Transcription, correction, and paste continue without a result popup. Move the waveform or turn it off in Settings. If history is enabled, use **History** → **Copy original** to recover the raw transcript.
 
 ## Use selected text with voice
 

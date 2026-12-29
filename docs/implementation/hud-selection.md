@@ -4,11 +4,11 @@ The goal is visible dictation feedback without focus changes, and an explicit se
 
 ## Design
 
-`DictationHUDController` owns transient progress and result review. `SelectionPreviewController` owns an in-memory selection, spoken instruction and an explicitly chosen destination. Both use a panel that cannot become key or main. Selection capture has a separate recorder and shortcuts, with a shared busy check at the controller boundary. It never calls dictionary, cloud correction or history delivery.
+`DictationHUDController` shows microphone activity only during capture. `SelectionPreviewController` owns an in-memory selection, spoken instruction and an explicitly chosen destination. Both use a panel that cannot become key or main. Selection capture has a separate recorder and shortcuts, with a shared busy check at the controller boundary. It never calls dictionary, cloud correction or history delivery.
 
 The selection source is captured once, at explicit invocation. Selection text stays verbatim. Destination validation uses focused AX element identity, a collapsed caret range and change notifications. It never reads full field values. An editor that cannot provide the necessary notifications is refused. The source element is always refused as a destination. Paste revalidates after modifier release and immediately before posting, consumes the command before awaiting, and uses the existing clipboard restoration path.
 
-The HUD offers Copy original. It never sends Undo because the current delivery API has no verifiable inserted-span receipt. Secure input, secure fields, unavailable privacy metadata and excluded apps receive status without transcript text. No selected-text attribute is read on this path.
+The recording indicator receives only microphone levels. It ignores mouse events and disappears before the recorder finishes draining audio. The menu bar shows progress and errors. The indicator never receives a transcript or reads selected text. History offers Copy original when saving is enabled.
 
 ## Verification boundary
 

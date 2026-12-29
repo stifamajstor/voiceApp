@@ -138,7 +138,7 @@ separate.
 
 Escape discards the active capture. A pinned input is resolved by UID for each new recording.
 A device mismatch or interruption discards samples even if release arrives before the notification.
-The non-activating panel reviews raw and final dictation. It never issues an automatic Undo.
+A click-through waveform shows microphone activity until release or cancellation. The recording indicator receives no transcript. With history enabled, the original is available in History.
 [Selection preview](docs/implementation/hud-selection.md) keeps the selection and voiced instruction
 separate from ordinary delivery. [Correction learning](docs/correction-learning.md) requires opt-in,
 per-app approval, a verified paste and explicit confirmation before any dictionary write.

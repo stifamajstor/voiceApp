@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RecordingWaveform: View {
+    static let size = CGSize(width: 112, height: 34)
     let level: Float
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +18,7 @@ struct RecordingWaveform: View {
         .onChange(of: level, initial: true) { _, sample in
             envelope.retarget(Double(sample), at: .now)
         }
-        .frame(width: 112, height: 34)
+        .frame(width: Self.size.width, height: Self.size.height)
         .background {
             Capsule()
                 .fill(LinearGradient(
@@ -35,7 +36,6 @@ struct RecordingWaveform: View {
         .accessibilityValue(Text(Double(level), format: .percent.precision(.fractionLength(0))))
     }
 
-    // Sample the envelope at frame time so a new reading can interrupt either slope smoothly.
     private struct Envelope {
         var start = 0.0
         var target = 0.0
@@ -57,6 +57,7 @@ struct RecordingWaveform: View {
     private static func draw(in context: inout GraphicsContext, size: CGSize, strength: Double, phase: Double) {
         let inset = 9.0
         let width = size.width - 2 * inset
+        guard width >= 1 else { return }
         let center = size.height / 2
         let amplitude = 0.6 + 12.5 * strength
         var lead = Path()

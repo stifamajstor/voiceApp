@@ -247,9 +247,9 @@ final class DictationController: ObservableObject {
         levelTask?.cancel()
         levelTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.session.state == .recording else { return }
+                guard let self, self.hud.panel != nil else { return }
                 self.hud.updateLevel(self.recorder.microphoneLevel)
-                try? await Task.sleep(for: .milliseconds(80))
+                try? await Task.sleep(for: .milliseconds(40))
             }
         }
         playSound("Tink")
@@ -285,6 +285,7 @@ final class DictationController: ObservableObject {
 
         let destination = session.activeTrigger?.destination ?? .dictation
         levelTask?.cancel()
+        hud.dismiss()
         let samples: [Float]
         do { samples = try recorder.stop() }
         catch {
@@ -298,13 +299,11 @@ final class DictationController: ObservableObject {
         guard duration >= Self.minimumDuration else {
             session.discardShortRecording() // accidental tap
             state = session.state
-            hud.dismiss()
             return
         }
 
         _ = session.beginTranscribing()
         state = session.state
-        hud.transcribing()
         transcriptionTask = Task { [weak self] in
             defer { self?.transcriptionTask = nil }
             await self?.transcribeAndInsert(samples, durationSeconds: duration, destination: destination)
@@ -364,7 +363,6 @@ final class DictationController: ObservableObject {
         let appName = destination == .note ? recordingAppName : target?.localizedName
         let keepOnClipboard = defaults.bool(forKey: TextInserter.keepOnClipboardKey)
 
-        var review: CompletedDictation?
         do {
             _ = try await delivery.deliver(
                 rawText: rawText,
@@ -377,9 +375,7 @@ final class DictationController: ObservableObject {
                 willCorrect: {
                     self.session.beginCorrecting()
                     self.state = self.session.state
-                    if !self.isQuitting { self.hud.correcting() }
-                },
-                didPrepare: { review = $0 }
+                }
             ) { text in
                 guard !self.isQuitting else { return }
                 let destination = PasteTarget(app: target, learning: self.correctionLearning)
@@ -389,11 +385,6 @@ final class DictationController: ObservableObject {
             }
             session.finishTranscribing()
             state = session.state
-            if !isQuitting {
-                if destination == .dictation, let review {
-                    hud.finish(original: review.rawText, final: review.finalText)
-                } else { hud.finishWithoutText() }
-            }
         } catch {
             if case TextInserter.InsertError.accessibilityNotGranted = error,
                !promptedAccessibilityThisLaunch {
@@ -410,7 +401,6 @@ final class DictationController: ObservableObject {
         errorClearTask?.cancel()
         session.setError(message)
         state = session.state
-        if !isQuitting { hud.fail(message) }
         errorClearTask = Task { [weak self] in
             try? await Task.sleep(for: Self.errorDisplayDuration)
             guard !Task.isCancelled, let self, case .error = self.session.state else { return }

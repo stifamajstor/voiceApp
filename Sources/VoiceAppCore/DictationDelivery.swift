@@ -31,7 +31,6 @@ public final class DictationDelivery {
         destination: CaptureDestination = .dictation,
         cleanupMode: DictationCleanupMode = .verbatim,
         willCorrect: @escaping @MainActor () -> Void = {},
-        didPrepare: @MainActor (CompletedDictation) -> Void = { _ in },
         paste: (String) async throws -> Void
     ) async throws -> Bool {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,7 +85,6 @@ public final class DictationDelivery {
             correctionStatus: outcome.status?.rawValue,
             correctionReason: outcome.reason
         )
-        didPrepare(completed)
         try await history.deliver(completed, destination: destination, paste: paste)
         return true
     }
