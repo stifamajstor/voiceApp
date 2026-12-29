@@ -42,6 +42,42 @@ final class DictationCleanupTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: CloudCorrectionService.enabledKey))
     }
 
+    func testSpokenHesitationsAndRepeatedWords() {
+        let cases = [
+            ("Ah, I still see um those those words inside of the transcription.", "I still see those words inside of the transcription."),
+            ("Um I I was hoping for a small subtle thing.", "I was hoping for a small subtle thing."),
+            ("Can you ah check if um everything works?", "Can you check if everything works?"),
+            ("I, um, still see those, those words.", "I still see those words."),
+            ("The the window is uh um still there.", "The window is still there."),
+            ("We we should check this this again.", "We should check this again."),
+            ("I need um, a minute.", "I need a minute."),
+            ("I see, ah, the same same problem.", "I see the same problem."),
+            ("I think that that was right.", "I think that that was right."),
+            ("The capacity is 20 Ah and the time is 5 am.", "The capacity is 20 Ah and the time is 5 am."),
+            ("I still see the ah's and the ums.", "I still see the ah's and the ums."),
+            ("I was um thinking about it.", "I was thinking about it."),
+            ("Why am I um getting an error?", "Why am I getting an error?"),
+            ("Please log in in the morning.", "Please log in in the morning."),
+            ("Ich weiß nicht, was was bedeutet.", "Ich weiß nicht, was was bedeutet."),
+            ("If you can, can you call me?", "If you can, can you call me?"),
+            ("Dreh das so um, dass die Schrift oben ist.", "Dreh das so um, dass die Schrift oben ist."),
+            ("Wir treffen uns so um fünf Uhr.", "Wir treffen uns so um fünf Uhr."),
+            ("Wir sind hier, um still zu arbeiten.", "Wir sind hier, um still zu arbeiten."),
+            ("Es geht um IT und Datenschutz.", "Es geht um IT und Datenschutz."),
+            ("Uh let me check.", "let me check."),
+            ("Ah okay, let’s begin.", "okay, let’s begin."),
+            ("Um was geht es hier?", "Um was geht es hier?"),
+            ("Wir fahren los, um an der Küste zu sein.", "Wir fahren los, um an der Küste zu sein."),
+            ("Um fünf Uhr drehen wir um.", "Um fünf Uhr drehen wir um."),
+            ("We had had enough. He said no no.", "We had had enough. He said no no."),
+            ("Please keep ‘those those’ and `ah`.", "Please keep ‘those those’ and `ah`."),
+        ]
+        for (raw, expected) in cases {
+            XCTAssertEqual(DictationCleanup.apply(raw, mode: .removeFillers).text, expected, raw)
+            XCTAssertEqual(DictationCleanup.apply(raw, mode: .verbatim).text, raw)
+        }
+    }
+
     func testDictionaryProtectionSurvivesCleanupAndUnicodeOffsets() throws {
         let text = "Um, 👩‍👧 I need need help with voice app."
         let range = try XCTUnwrap(text.range(of: "voice app"))
