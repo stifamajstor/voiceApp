@@ -7,7 +7,7 @@
 #
 # The app is signed with the local "VoiceApp Local Signing" certificate (see build-app.sh), not a
 # Developer ID, so it isn't notarized: on another Mac, open it once via System Settings >
-# Privacy & Security > Open Anyway. Build every release on this Mac so the signature (and the
+# Privacy & Security > Open Anyway. Use the same signing identity for every release so the signature (and the
 # Accessibility grant tied to it) stays the same.
 
 set -euo pipefail

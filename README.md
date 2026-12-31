@@ -283,24 +283,22 @@ To create a local signing identity, open **Keychain Access → Certificate Assis
 
 ## Updates
 
-Installed copies update themselves with [Sparkle](https://sparkle-project.org) from this repository's GitHub releases. VoiceApp checks every 6 hours and installs a downloaded update when it next quits; **Check for Updates…** is in the menu bar popover and in Settings → Updates.
+Choose **Check for Updates…** in the menu bar or **Settings → Updates**. When [Sparkle](https://sparkle-project.org) finds a newer signed release, choose **Install Update** and relaunch. You can turn automatic checks and downloads on or off separately. The default check interval is six hours.
 
-To publish a release, run this on the Mac that holds the signing keys, from a clean `main`:
+Keep VoiceApp in Applications. Switching from an ad-hoc build to the signed release may require granting Accessibility again. Subsequent releases keep the same app identifier and signing certificate. A local build signed with `-` can break that continuity.
 
-```sh
-scripts/release.sh 0.3.0 --notes "First change
-Second change"              # Prepare build/release/ and tag v0.3.0 locally
-scripts/release.sh 0.3.0 --notes "..." --publish   # Also push and create the GitHub release
-```
+### Publishing
 
-The script bumps the version in `Resources/Info.plist`, builds and signs the app, makes the DMG and update zip, signs the update with the Sparkle EdDSA key, and generates `appcast.xml`. The first run asks for keychain access twice (the code-signing certificate and the Sparkle key); choose **Always Allow**.
+Open a pull request against `main`. Pull requests run tests and packaging without signing credentials. Every push to `main`, including a merged PR, runs both checks again. Once they pass, a clean macOS runner builds the merged commit, signs the app, verifies the disk image and Sparkle archive, and publishes the ZIP, DMG and update feed together on [GitHub Releases](https://github.com/stifamajstor/voiceApp/releases).
 
-Two keys must stay on this Mac and be backed up together:
+The first merge after `e26fe9b` is 0.3.0 (build 5). Each subsequent first-parent commit increments the patch and build numbers. A rerun of the same commit uses the same version. Rerun a failed release job on the original commit to resume its draft. There is no version bump commit to merge.
 
-- **VoiceApp Local Signing** certificate: macOS ties the Accessibility grant to it, and Sparkle rejects updates signed differently.
-- Sparkle EdDSA private key, keychain account `voiceapp` (public half in `SUPublicEDKey`). Export with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account voiceapp -x key-backup`.
+The GitHub environment `release` must allow only the `main` branch. It holds two environment secrets. Keep private backups of both.
 
-Losing either means installed copies can no longer update and need one manual reinstall.
+- `VOICEAPP_P12` contains the base64-encoded VoiceApp Local Signing certificate and private key as PKCS#12 with an empty import password.
+- `SPARKLE_PRIVATE_KEY` contains the Sparkle signing key matching the public key in the app.
+
+On a Mac with both keys in the login Keychain, run `scripts/release.sh` from a full checkout to rehearse packaging locally. It writes to `build/release/` without creating a tag, publishing or changing the source plist. Only the main workflow publishes.
 
 ## Development
 

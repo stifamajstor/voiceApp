@@ -61,3 +61,32 @@ jobs:
           awk '/:$/ { show = ($0 ~ /^_\$sSo8NSBundleC[0-9]+.*E6moduleABvpZfiAByXEfU_:$/) } show && (/:$/ || /; selector/)' "$RUNNER_TEMP/disassembly.txt" | head -200
           echo "--- selector comment counts (expected format: ; selector \"name\")"
           grep -o '; selector "[A-Za-z]*"' "$RUNNER_TEMP/disassembly.txt" | sort | uniq -c | sort -rn | head -10
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'stifamajstor/voiceApp'
+    needs: [build-and-test, packaging]
+    runs-on: macos-26
+    environment: release
+    concurrency:
+      group: voiceapp-release
+      queue: max
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build from the merged commit
+        run: SIGN_IDENTITY=- scripts/build-app.sh
+      - name: Sign and verify the app and Sparkle archive
+        env:
+          VOICEAPP_P12: ${{ secrets.VOICEAPP_P12 }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: scripts/ci-sign-release.sh
+      - name: Publish the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish-release.sh
