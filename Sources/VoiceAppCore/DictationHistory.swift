@@ -38,6 +38,7 @@ public final class DictationHistory: ObservableObject {
     private let notificationEvents: NotificationCenter
     private let wakeEvents: NotificationCenter
     private let reminderTimer: any ReminderTimer
+    private var nextReminderWake: Date?
     private var clockObservers: [NSObjectProtocol] = []
     private var wakeObservers: [NSObjectProtocol] = []
     /// Wake a moment after the due time. A timer that fires a hair early finds the due time not reached
@@ -73,8 +74,9 @@ public final class DictationHistory: ObservableObject {
     @Published public private(set) var hasMore = false
     @Published public private(set) var needsDeleteAllConfirmation = false
     @Published public private(set) var needsDeleteSelectedConfirmation = false
-    // SwiftUI dismisses the alert binding independently of its confirmation action.
-    @Published public var isDeleteConfirmationPresented = false
+    public var isDeleteConfirmationPresented: Bool {
+        needsDeleteAllConfirmation || needsDeleteSelectedConfirmation
+    }
     @Published private var storedCount = 0
     @Published private var pendingDictations: Set<UUID> = []
     private var selectedDeletionIDs: Set<UUID> = []
@@ -84,8 +86,8 @@ public final class DictationHistory: ObservableObject {
             return "Dictation history is not being saved. Dictation still works. The cause is in the log."
         }
         return saveEnabled
-            ? "Dictations are saved on this Mac. Turn off in Settings → Behavior."
-            : "New dictations are not saved. Turn on in Settings → Behavior."
+            ? "Dictations are saved on this Mac. Turn off in Settings → Dictation."
+            : "New dictations are not saved. Turn on in Settings → Dictation."
     }
 
     public var deleteConfirmationTitle: String {
@@ -251,6 +253,21 @@ public final class DictationHistory: ObservableObject {
         updateRecent()
     }
 
+    public struct RepasteUnavailable: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "No dictation available to re-paste. Finish a dictation first, and wait for any history deletion to complete." }
+    }
+
+    public func repasteCandidate() throws -> Recent {
+        guard !isDeleting, let entry = recent.first else { throw RepasteUnavailable() }
+        return entry
+    }
+
+    /// Recheck after the paste path's modifier wait so deletion cannot deliver stale text.
+    public func validateRepaste(_ id: UUID) throws {
+        guard !isDeleting, recent.first?.id == id else { throw RepasteUnavailable() }
+    }
+
     public func refreshRecent() async {
         guard !isOpening, storeError == nil, saveEnabled, includeStoredRecent else { return }
         recentGeneration += 1
@@ -326,11 +343,14 @@ public final class DictationHistory: ObservableObject {
         cancelDeleteAll()
         selectedDeletionIDs = selection.intersection(results.map(\.id))
         needsDeleteSelectedConfirmation = !selectedDeletionIDs.isEmpty
-        isDeleteConfirmationPresented = needsDeleteSelectedConfirmation
+    }
+
+    public func cancelPendingDeletion() {
+        if needsDeleteAllConfirmation { cancelDeleteAll() }
+        if needsDeleteSelectedConfirmation { cancelDeleteSelected() }
     }
 
     public func cancelDeleteSelected() {
-        isDeleteConfirmationPresented = false
         needsDeleteSelectedConfirmation = false
         selectedDeletionIDs = []
     }
@@ -347,11 +367,9 @@ public final class DictationHistory: ObservableObject {
         guard !isDeleting, !isOpening, storeError == nil else { return }
         cancelDeleteSelected()
         needsDeleteAllConfirmation = true
-        isDeleteConfirmationPresented = true
     }
 
     public func cancelDeleteAll() {
-        isDeleteConfirmationPresented = false
         needsDeleteAllConfirmation = false
     }
 
@@ -545,12 +563,20 @@ public final class DictationHistory: ObservableObject {
         defer { reminderPasses += 1 }
         do {
             // Only notes that carry a reminder matter here, however many notes exist.
-            let notes = try await repository.notes(query: "", remindersOnly: true, limit: .max)
+            let notes: [VoiceNote]
+            do {
+                notes = try await repository.notes(query: "", remindersOnly: true, limit: .max)
+            } catch {
+                // A failed refresh must not postpone an earlier wake that is still pending.
+                let retry = now().addingTimeInterval(30)
+                armReminderTimer(at: min(nextReminderWake ?? retry, retry))
+                throw error
+            }
             notificationError = nil
             let active = notes.filter(\.hasActiveReminder)
             guard !active.isEmpty else {
                 reminderAuthorization = .authorized
-                reminderTimer.cancel()
+                armReminderTimer(at: nil)
                 await reminders.removeOrphans(notes: active)
                 return
             }
@@ -579,11 +605,13 @@ public final class DictationHistory: ObservableObject {
     /// One timer for the next due time. It tops up the 60-request window, alerts for a reminder macOS was
     /// never given, and keeps running whether or not notifications are on.
     private func armReminderTimer(at next: Date?) {
+        nextReminderWake = next
         guard let next else {
             reminderTimer.cancel()
             return
         }
         reminderTimer.arm(at: next.addingTimeInterval(Self.reminderWakeDelay)) { [weak self] in
+            self?.nextReminderWake = nil
             self?.reconcileReminders()
         }
     }

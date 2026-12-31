@@ -3,35 +3,37 @@ import KeyboardShortcuts
 import SwiftUI
 import VoiceAppCore
 
-/// Content of the menu bar popover: status, quick model picker, recent transcripts, shortcuts,
-/// Settings and Quit.
 struct MenuBarView: View {
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var modelManager: ModelManager
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var updater: Updater
     @EnvironmentObject private var history: DictationHistory
     @EnvironmentObject private var termination: HistoryTermination
+    @EnvironmentObject private var correctionLearning: CorrectionLearning
+    @Binding var settingsPage: SettingsPage
     let openHistory: () -> Void
     let openNotes: () -> Void
+    var openCorrectionReview: () -> Void = {}
     let quit: () -> Void
     @AppStorage(TextInserter.keepOnClipboardKey) private var keepOnClipboard = false
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .pushToTalk)) private var holdCleanup = DictationCleanupMode.verbatim
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .toggle)) private var toggleCleanup = DictationCleanupMode.verbatim
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            modelSection
+            VStack(alignment: .leading, spacing: 9) {
+                modelSection
+                Divider()
+                shortcutRow("Hold to talk", name: .pushToTalk, modifier: .pushToTalk, cleanup: holdCleanup)
+                shortcutRow("Tap to start/stop", name: .toggleToTalk, modifier: .toggleToTalk, cleanup: toggleCleanup)
+            }
+            .themeCard()
             recentSection
-            HStack {
-                Button("Notes…", action: openNotes).buttonStyle(NeonButtonStyle())
-                if let feedback = history.noteFeedback {
-                    Label(feedback, systemImage: "checkmark.circle").font(.caption)
-                }
-                if history.pendingNoteOperations > 0 { ProgressView().controlSize(.small) }
-            }
-            if let error = history.noteDeleteError ?? history.noteError {
-                Text(error).font(.caption).foregroundStyle(Theme.warning)
-            }
-            shortcutsSection
+            toolsSection
+            Divider()
             if termination.isQuitPending {
                 Text("Finishing history work before quitting…")
                     .font(.caption)
@@ -40,7 +42,7 @@ struct MenuBarView: View {
             footer
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 360)
         .background(Theme.background.ignoresSafeArea())
         .foregroundStyle(Theme.textPrimary)
         .tint(Theme.neon)
@@ -53,27 +55,30 @@ struct MenuBarView: View {
         HStack(spacing: 12) {
             ZStack {
                 Circle().fill(dictationColor.opacity(0.12))
-                Circle().strokeBorder(dictationColor.opacity(0.55), lineWidth: 1)
                 Image(systemName: dictationSymbol)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(dictationColor)
-                    .symbolEffect(.pulse, isActive: isBusy)
+                    .symbolEffect(.pulse, isActive: isBusy && !reduceMotion)
             }
             .frame(width: 40, height: 40)
-            .shadow(color: dictationColor.opacity(isBusy ? 0.7 : (modelManager.isReady ? 0.3 : 0)), radius: isBusy ? 10 : 6)
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(dictationTitle)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .lineLimit(2)
-                Text(modelManager.statusDescription)
+                    .help(dictationTitle)
+                Text(statusDetail)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(3)
+                    .help(statusDetail)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
         }
-        .animation(.easeInOut(duration: 0.2), value: dictation.state)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: dictation.state)
     }
 
     // MARK: - Model
@@ -81,28 +86,28 @@ struct MenuBarView: View {
     @ViewBuilder
     private var modelSection: some View {
         let downloaded = modelManager.downloadedModels
-        VStack(alignment: .leading, spacing: 6) {
-            SectionTitle("Model")
-            if downloaded.isEmpty {
-                Text("No model downloaded yet. Open Settings to download one.")
-                    .font(.callout)
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                Picker("Model", selection: $modelManager.selectedModelID) {
-                    ForEach(downloaded) { model in
-                        Text(model.displayName).tag(model.id)
-                    }
-                    // Keep the picker valid if the selected model isn't downloaded.
-                    if !downloaded.contains(where: { $0.id == modelManager.selectedModelID }) {
-                        Text(modelManager.selectedModel?.displayName ?? "None")
-                            .tag(modelManager.selectedModelID)
-                    }
-                }
-                .labelsHidden()
-                .disabled(modelManager.loadState == .loading)
+        if downloaded.isEmpty {
+            Button {
+                settingsPage = .models
+                showSettings()
+            } label: {
+                Label("Choose a speech model in Settings…", systemImage: "arrow.down.circle")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(NeonButtonStyle(prominent: true))
+        } else {
+            Picker("Speech model", selection: $modelManager.selectedModelID) {
+                ForEach(downloaded) { model in
+                    Text(model.displayName).tag(model.id)
+                }
+                // Keep the picker valid if the selected model isn't downloaded.
+                if !downloaded.contains(where: { $0.id == modelManager.selectedModelID }) {
+                    Text(modelManager.selectedModel?.displayName ?? "None")
+                        .tag(modelManager.selectedModelID)
+                }
+            }
+            .disabled(modelManager.loadState == .loading)
         }
-        .themeCard()
     }
 
     // MARK: - Recent transcripts
@@ -110,26 +115,29 @@ struct MenuBarView: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                SectionTitle("Recent")
+                Text("Recent dictations")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let last = history.recent.first {
                     Button {
                         TextInserter.copy(last.text)
                     } label: {
-                        Label("Copy last", systemImage: "doc.on.doc")
+                        Label("Copy latest", systemImage: "doc.on.doc")
                     }
-                    .buttonStyle(NeonButtonStyle())
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.neon)
                     .keyboardShortcut("c")
                     .help("Copy the latest transcript to the clipboard (⌘C)")
                 }
             }
 
             if history.recent.isEmpty {
-                Text("Your latest transcripts appear here, ready to copy again.")
-                    .font(.caption)
+                Text("Your last three dictations will appear here.")
+                    .font(.callout)
                     .foregroundStyle(Theme.textSecondary)
             } else {
-                VStack(spacing: 4) {
+                VStack(spacing: 2) {
                     ForEach(history.recent) { transcript in
                         TranscriptRow(transcript: transcript) {
                             TextInserter.copy(transcript.text)
@@ -138,62 +146,104 @@ struct MenuBarView: View {
                 }
             }
 
-            Text(history.savingDisclosure)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-
-            Toggle("Keep on clipboard after paste", isOn: $keepOnClipboard)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-
             HStack {
-                Button("History…", action: openHistory)
-                    .buttonStyle(NeonButtonStyle())
+                Button("History…", systemImage: "clock.arrow.circlepath", action: openHistory)
                 Spacer()
                 if !history.recent.isEmpty {
                     Button("Clear recent") { history.clearRecent() }
-                        .help("Hide this recent list. Stored history is kept.")
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+                        .help("Clear this list and disable re-paste until you dictate again. Saved history is kept.")
                 }
             }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+
+            Divider()
+            Text(history.savingDisclosure)
+                .font(.caption)
+                .foregroundStyle(history.storeError != nil || history.saveError != nil ? Theme.warning : Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(isOn: $keepOnClipboard) {
+                Text("Keep dictation on clipboard after pasting")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .help("When off, VoiceApp restores the previous clipboard after pasting.")
         }
         .themeCard()
     }
 
     // MARK: - Shortcuts
 
-    private var shortcutsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SectionTitle("Shortcuts")
-            shortcutRow("Push to talk", name: .pushToTalk, modifier: .pushToTalk)
-            shortcutRow("Toggle", name: .toggleToTalk, modifier: .toggleToTalk)
+    private func shortcutRow(
+        _ title: String, name: KeyboardShortcuts.Name, modifier: ModifierKey.Action, cleanup: DictationCleanupMode
+    ) -> some View {
+        let key = ModifierKey.current(for: modifier)
+        let shortcut = KeyboardShortcuts.getShortcut(for: name)?.description
+        return HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.medium))
+                Text(cleanup == .removeFillers ? "Speech cleanup on" : "Speech cleanup off")
+                    .font(.caption)
+                    .foregroundStyle(cleanup == .removeFillers ? Theme.ice : Theme.textSecondary)
+                    .help("Speech cleanup removes clear fillers and accidental repetitions. Change it in Settings.")
+            }
+            Spacer(minLength: 0)
+            if key == .none && shortcut == nil {
+                Button("Set shortcut…") {
+                    settingsPage = .shortcuts
+                    showSettings()
+                }
+                    .controlSize(.small)
+                    .accessibilityLabel("Set shortcut for \(title)")
+            } else {
+                HStack(spacing: 5) {
+                    if key != .none { keyCap(key.title) }
+                    if key != .none && shortcut != nil {
+                        Text("or").font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                    if let shortcut { keyCap(shortcut) }
+                }
+            }
         }
-        .font(.caption)
-        .themeCard()
+        .accessibilityElement(children: .contain)
     }
 
-    private func shortcutRow(_ title: String, name: KeyboardShortcuts.Name, modifier: ModifierKey.Action) -> some View {
-        let key = ModifierKey.current(for: modifier)
-        let triggers = [key == .none ? nil : key.title, KeyboardShortcuts.getShortcut(for: name)?.description].compactMap { $0 }
-        return HStack {
-            Text(title).foregroundStyle(Theme.textSecondary)
-            Spacer()
-            if triggers.isEmpty {
-                Text("Not set").foregroundStyle(Theme.textSecondary)
-            } else {
-                ForEach(triggers, id: \.self) { trigger in
-                    Text(trigger)
-                        .monospaced()
-                        .foregroundStyle(Theme.neon)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.neon.opacity(0.08)))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.neon.opacity(0.25)))
+    private func keyCap(_ trigger: String) -> some View {
+        Text(trigger)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.neon)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Theme.neon.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.neon.opacity(0.25)))
+    }
+
+    // MARK: - Notes and dictionary
+
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Notes…", systemImage: "note.text", action: openNotes)
+                if history.pendingNoteOperations > 0 {
+                    ProgressView().controlSize(.small).accessibilityLabel("Updating notes")
                 }
+                Spacer(minLength: 0)
+                Button(
+                    correctionLearning.suggestion == nil ? "Correct a dictionary term…" : "Review dictionary correction…",
+                    systemImage: "book.closed", action: openCorrectionReview
+                )
+            }
+            .controlSize(.small)
+            if let feedback = history.noteFeedback {
+                Label(feedback, systemImage: "checkmark.circle").font(.caption).foregroundStyle(Theme.neon)
+            }
+            if let error = history.noteDeleteError ?? history.noteError {
+                Text(error).font(.caption).foregroundStyle(Theme.warning)
+            }
+            if let message = correctionLearning.message {
+                Text(message).font(.caption).foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -202,20 +252,38 @@ struct MenuBarView: View {
 
     private var footer: some View {
         HStack {
-            OpenSettingsButton()
-            Button {
+            Button("Settings…", systemImage: "gearshape", action: showSettings)
+                .keyboardShortcut(",")
+            Spacer(minLength: 0)
+            Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") {
                 updater.checkForUpdates()
-            } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
             }
+            .foregroundStyle(updater.canCheckForUpdates ? Theme.ice : Theme.textSecondary)
             .disabled(!updater.canCheckForUpdates)
             .help("Check for updates (v\(updater.currentVersion))")
-            Spacer()
-            Button("Quit VoiceApp", action: quit)
+            Spacer(minLength: 0)
+            Button("Quit", action: quit)
+                .accessibilityLabel("Quit VoiceApp")
+                .foregroundStyle(termination.isQuitPending ? Theme.textSecondary : Theme.textPrimary)
                 .disabled(termination.isQuitPending)
                 .keyboardShortcut("q")
         }
-        .buttonStyle(NeonButtonStyle())
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+    }
+
+    /// Activate this menu bar app so Settings opens in front of the current application.
+    private func showSettings() {
+        NSApp.activate()
+        openSettings()
+        // The window is created asynchronously; order it front once it exists.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            let settingsWindow = NSApp.windows.first {
+                $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window"
+            } ?? NSApp.windows.first { $0.isVisible && $0.level == .normal && $0.canBecomeKey }
+            settingsWindow?.makeKeyAndOrderFront(nil)
+            settingsWindow?.orderFrontRegardless()
+        }
     }
 
     // MARK: - Dictation state presentation
@@ -226,11 +294,22 @@ struct MenuBarView: View {
 
     private var dictationTitle: String {
         switch dictation.state {
-        case .idle: return modelManager.isReady ? "Ready to dictate" : "Not ready"
+        case .idle:
+            if modelManager.isReady { return "Ready to dictate" }
+            if modelManager.loadState == .loading { return "Preparing dictation" }
+            return modelManager.downloadedModels.isEmpty ? "Set up dictation" : "Model unavailable"
         case .recording: return "Recording…"
         case .transcribing: return "Transcribing…"
         case .correcting: return "Correcting…"
         case .error(let message): return message
+        }
+    }
+
+    private var statusDetail: String {
+        switch dictation.state {
+        case .idle where modelManager.isReady: return "Dictation pastes text at your cursor."
+        case .recording: return "Press Escape to discard this recording."
+        default: return modelManager.statusDescription
         }
     }
 
@@ -268,7 +347,7 @@ private struct TranscriptRow: View {
             copied = true
             copyCount += 1
         } label: {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(transcript.text)
                         .font(.callout)
@@ -283,18 +362,19 @@ private struct TranscriptRow: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.neon)
-                    .opacity(hovering || copied ? 1 : 0.35)
+                    .opacity(hovering || copied ? 1 : 0.7)
                     .contentTransition(.symbolEffect(.replace))
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hovering ? Theme.surfaceHover : Color.clear)
+                    .fill(hovering ? Theme.surfaceHover : Theme.surface)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityHint("Copy this dictation to the clipboard")
         .onHover { hovering = $0 }
         .help(transcript.text)
         // Restarts on every click, so an older tap can't clear the checkmark of a newer one.
@@ -304,27 +384,5 @@ private struct TranscriptRow: View {
             guard !Task.isCancelled else { return }
             copied = false
         }
-    }
-}
-
-/// Opens the Settings scene and brings it to the front. The app is `LSUIElement`, so it has to
-/// be activated explicitly or the window would open behind the frontmost app.
-struct OpenSettingsButton: View {
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        Button("Settings…") {
-            NSApp.activate()
-            openSettings()
-            // The window is created asynchronously; order it front once it exists.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                let settingsWindow = NSApp.windows.first {
-                    $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window"
-                } ?? NSApp.windows.first { $0.isVisible && $0.level == .normal && $0.canBecomeKey }
-                settingsWindow?.makeKeyAndOrderFront(nil)
-                settingsWindow?.orderFrontRegardless()
-            }
-        }
-        .keyboardShortcut(",")
     }
 }

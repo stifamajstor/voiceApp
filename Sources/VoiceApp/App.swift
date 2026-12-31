@@ -13,8 +13,11 @@ struct VoiceApp: App {
     @StateObject private var notesWindow: NotesWindowController
     @StateObject private var cloudCorrection: CloudCorrectionService
     @StateObject private var historyWindow: HistoryWindowController
+    @StateObject private var correctionLearning: CorrectionLearning
+    @StateObject private var correctionReview: CorrectionLearningWindowController
     @StateObject private var termination: HistoryTermination
     @StateObject private var updater = Updater()
+    @State private var settingsPage: SettingsPage = .dictation
 
     init() {
         ModifierKey.registerDefaults()
@@ -23,11 +26,16 @@ struct VoiceApp: App {
         let history = DictationHistory(repository: repository)
         let dictionary = UserDictionary(repository: repository)
         let cloudCorrection = CloudCorrectionService()
+        let correctionLearning = CorrectionLearning(dictionary: dictionary,
+            observer: PastedSpanAccessibility(), cloudCorrection: cloudCorrection)
+        _correctionLearning = StateObject(wrappedValue: correctionLearning)
+        _correctionReview = StateObject(wrappedValue: CorrectionLearningWindowController(learning: correctionLearning))
         let dictation = DictationController(
             modelManager: modelManager,
             history: history,
             dictionary: dictionary,
-            cloudCorrection: cloudCorrection
+            cloudCorrection: cloudCorrection,
+            correctionLearning: correctionLearning
         )
         _history = StateObject(wrappedValue: history)
         _dictionary = StateObject(wrappedValue: dictionary)
@@ -40,7 +48,7 @@ struct VoiceApp: App {
         _dictation = StateObject(wrappedValue: dictation)
         let termination = HistoryTermination(history: history,
             pendingTranscription: { dictation.transcriptionTask },
-            prepareToQuit: { dictation.isQuitting = true },
+            prepareToQuit: { dictation.isQuitting = true; correctionLearning.dismiss() },
             quitCancelled: { dictation.isQuitting = false }, showHistory: {
             if history.noteDeleteError != nil { notesWindow.show() } else { historyWindow.show() }
         })
@@ -57,24 +65,27 @@ struct VoiceApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(openHistory: historyWindow.show, openNotes: notesWindow.show, quit: appDelegate.requestMenuQuit)
+            MenuBarView(settingsPage: $settingsPage, openHistory: historyWindow.show, openNotes: notesWindow.show,
+                        openCorrectionReview: correctionReview.showReview, quit: appDelegate.requestMenuQuit)
                 .environmentObject(modelManager)
                 .environmentObject(dictation)
                 .environmentObject(history)
                 .environmentObject(updater)
                 .environmentObject(termination)
+                .environmentObject(correctionLearning)
         } label: {
             MenuBarIcon(dictation: dictation, modelManager: modelManager, history: history)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
+            SettingsView(openCorrectionReview: correctionReview.showReview, page: $settingsPage)
                 .environmentObject(history)
                 .environmentObject(dictionary)
                 .environmentObject(cloudCorrection)
                 .environmentObject(modelManager)
                 .environmentObject(updater)
+                .environmentObject(correctionLearning)
         }
     }
 }
@@ -107,14 +118,11 @@ struct MenuBarIcon: View {
         }
     }
 
-    /// NSColor equivalent of Theme.neon (#39FF64).
-    private static let neonGreen = NSColor(srgbRed: 0.224, green: 1.0, blue: 0.392, alpha: 1)
-
     /// Menu bar labels are rendered as templates (monochrome), so active colored glyphs
     /// need non-template images with palette symbol configurations.
     private static func coloredImage(systemSymbolName: String, accessibilityDescription: String?) -> NSImage {
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [neonGreen]))
+            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(Theme.neon)]))
         let image = NSImage(systemSymbolName: systemSymbolName, accessibilityDescription: accessibilityDescription)?
             .withSymbolConfiguration(config) ?? NSImage()
         image.isTemplate = false
@@ -165,6 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func quitFromMenu() {
         termination?.requestQuit { NSApp.terminate(nil) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        TextInserter.flushPendingRestore()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

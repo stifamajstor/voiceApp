@@ -443,7 +443,7 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
             let edits = try await raceWithDeadline(.seconds(10)) {
                 try await impl.correct(context, modelID: modelID, apiKey: apiKey)
             }
-            _ = try CorrectionEditValidator.apply(edits, to: context.text)
+            _ = try CorrectionEditValidator.apply(edits, to: context.text, preservingVoice: true)
             let elapsed = start.duration(to: clock.now)
             let ms = max(1, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
             circuitBreaker.reset()
@@ -501,7 +501,16 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
             )
         }
 
-        guard CorrectionEditValidator.wordTokens(in: text).count >= CloudCorrectionConfig.minWordsForCloudCorrection else {
+        guard text.utf8.count <= CloudCorrectionConfig.maxTranscriptUTF8Bytes else {
+            return CorrectionOutcome(outputText: text, provider: providerID, modelID: modelID,
+                                     status: .skipped, reason: "Input exceeds correction limits")
+        }
+        let wordCount = CorrectionEditValidator.wordTokens(in: text).count
+        guard wordCount <= CloudCorrectionConfig.maxTranscriptWords else {
+            return CorrectionOutcome(outputText: text, provider: providerID, modelID: modelID,
+                                     status: .skipped, reason: "Input exceeds correction limits")
+        }
+        guard wordCount >= CloudCorrectionConfig.minWordsForCloudCorrection else {
             return CorrectionOutcome(outputText: text, provider: providerID, modelID: modelID,
                                      status: .skipped, reason: "too short")
         }
@@ -559,7 +568,17 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
                 try Task.checkCancellation()
                 do {
                     let edits = try await impl.correct(promptContext, modelID: modelID, apiKey: apiKey)
-                    return RacedCorrectionResult.edits(edits, apiKey: apiKey)
+                    try Task.checkCancellation()
+                    let updated: String
+                    do {
+                        updated = try CorrectionEditValidator.apply(
+                            edits, to: text, protectedRanges: protectedRanges, preservingVoice: true
+                        )
+                    } catch let error as EditValidationError {
+                        throw CloudCorrectionError.invalidEdits(error)
+                    }
+                    try Task.checkCancellation()
+                    return RacedCorrectionResult.validated(updated, edits: edits)
                 } catch {
                     return RacedCorrectionResult.providerFailed(error, apiKey: apiKey)
                 }
@@ -598,39 +617,18 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
                     reason: reason
                 )
 
-            case .edits(let edits, _):
+            case .validated(let updated, let edits):
                 hasKeyByProvider[providerID] = true
-                do {
-                    let updated = try CorrectionEditValidator.apply(
-                        edits,
-                        to: text,
-                        protectedRanges: protectedRanges
-                    )
-                    circuitBreaker.recordSuccess()
-                    isCircuitOpen = false
-                    let changed = updated != text
-                    return CorrectionOutcome(
-                        inputText: text,
-                        outputText: updated,
-                        provider: providerID,
-                        modelID: modelID,
-                        status: changed ? .applied : .unchanged,
-                        edits: edits
-                    )
-                } catch let error as EditValidationError {
-                    circuitBreaker.recordFailure()
-                    isCircuitOpen = circuitBreaker.isOpen
-                    let reason = error.errorDescription ?? "Invalid edits rejected"
-                    log("Rejected model edits for provider=\(providerID.rawValue) model=\(modelID): \(reason)")
-                    return CorrectionOutcome(
-                        inputText: text,
-                        outputText: text,
-                        provider: providerID,
-                        modelID: modelID,
-                        status: .fallback,
-                        reason: reason
-                    )
-                }
+                circuitBreaker.recordSuccess()
+                isCircuitOpen = false
+                return CorrectionOutcome(
+                    inputText: text,
+                    outputText: updated,
+                    provider: providerID,
+                    modelID: modelID,
+                    status: updated != text ? .applied : .unchanged,
+                    edits: edits
+                )
             }
         } catch let error as CloudCorrectionError where error == .timedOut(deadline) {
             if !stage.didCompleteKeyRead {
@@ -777,7 +775,7 @@ private enum RacedCorrectionResult: @unchecked Sendable {
     case missingKey
     case keyReadFailed(any Error)
     case providerFailed(any Error, apiKey: String)
-    case edits([CorrectionEdit], apiKey: String)
+    case validated(String, edits: [CorrectionEdit])
 }
 
 private final class DeadlineStageTracker: @unchecked Sendable {

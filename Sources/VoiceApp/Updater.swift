@@ -9,7 +9,6 @@ final class Updater: ObservableObject {
     @Published private(set) var canCheckForUpdates = false
 
     private let controller: SPUStandardUpdaterController
-    private var cancellables = Set<AnyCancellable>()
 
     var automaticallyChecksForUpdates: Bool {
         get { controller.updater.automaticallyChecksForUpdates }
@@ -19,16 +18,32 @@ final class Updater: ObservableObject {
         }
     }
 
+    @Published private(set) var lastCheck: Date?
+
+    var automaticallyDownloadsUpdates: Bool {
+        get { controller.updater.automaticallyDownloadsUpdates }
+        set {
+            objectWillChange.send()
+            controller.updater.automaticallyDownloadsUpdates = newValue
+        }
+    }
+
+    var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    }
+
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
     init() {
         controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        controller.updater.publisher(for: \.lastUpdateCheckDate)
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$lastCheck)
         controller.updater.publisher(for: \.canCheckForUpdates)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.canCheckForUpdates = $0 }
-            .store(in: &cancellables)
+            .assign(to: &$canCheckForUpdates)
     }
 
     /// The app is `LSUIElement`, so activate it or Sparkle's window would open behind other apps.

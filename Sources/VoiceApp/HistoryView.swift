@@ -56,6 +56,11 @@ struct HistoryView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        if record.rawText != record.finalText {
+                            Button("Copy original") { TextInserter.copy(record.rawText) }
+                                .buttonStyle(NeonButtonStyle())
+                                .help("Copy the transcript before dictionary, cleanup and cloud edits")
+                        }
                         Button {
                             TextInserter.copy(record.finalText)
                         } label: {
@@ -108,24 +113,40 @@ struct HistoryView: View {
         .foregroundStyle(Theme.textPrimary)
         .tint(Theme.neon)
         .preferredColorScheme(.dark)
-        .alert(history.deleteConfirmationTitle, isPresented: $history.isDeleteConfirmationPresented) {
-            Button("Cancel", role: .cancel) {
-                history.cancelDeleteAll()
-                history.cancelDeleteSelected()
+        .disabled(history.isDeleteConfirmationPresented)
+        .accessibilityHidden(history.isDeleteConfirmationPresented)
+        .overlay {
+            if history.isDeleteConfirmationPresented {
+                Color.black.opacity(0.55)
+                deleteConfirmation
             }
-            Button("Delete", role: .destructive) {
-                if history.needsDeleteAllConfirmation { history.confirmDeleteAll() }
-                else { history.deleteSelected() }
-            }
-        } message: {
-            Text(history.needsDeleteAllConfirmation
-                 ? "This permanently deletes \(deleteCount) \(deleteCount == 1 ? "dictation" : "dictations"), including records outside the current search. This cannot be undone."
-                 : "This permanently deletes \(deleteCount) selected \(deleteCount == 1 ? "dictation" : "dictations"). This cannot be undone.")
         }
+        .onDisappear { history.cancelPendingDeletion() }
     }
 
-    private var deleteCount: Int {
-        history.needsDeleteAllConfirmation ? history.deleteAllCount : history.selectedDeleteCount
+    // AppKit refuses application termination while a modal alert sheet is attached.
+    private var deleteConfirmation: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(history.deleteConfirmationTitle)
+                .font(.headline)
+            Text(history.needsDeleteAllConfirmation
+                 ? "This permanently deletes all dictations, including those outside the current search. This cannot be undone."
+                 : "This permanently deletes the selected dictations. This cannot be undone.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: history.cancelPendingDeletion)
+                    .keyboardShortcut(.cancelAction)
+                Button("Delete", role: .destructive) {
+                    if history.needsDeleteAllConfirmation { history.confirmDeleteAll() }
+                    else { history.deleteSelected() }
+                }
+            }
+        }
+        .themeCard(padding: 20)
+        .frame(width: 380)
+        .foregroundStyle(Theme.textPrimary)
+        .environment(\.colorScheme, .dark)
     }
 
     private static func correctionSummary(for record: MemoryRecord) -> String? {

@@ -10,10 +10,10 @@ final class HistoryInterfaceTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         let history = DictationHistory(repository: UnavailableRepository(), notifications: FakeNotifications(), defaults: defaults, log: { _ in })
         XCTAssertEqual(history.savingDisclosure,
-                       "Dictations are saved on this Mac. Turn off in Settings → Behavior.")
+                       "Dictations are saved on this Mac. Turn off in Settings → Dictation.")
         history.saveEnabled = false
         XCTAssertEqual(history.savingDisclosure,
-                       "New dictations are not saved. Turn on in Settings → Behavior.")
+                       "New dictations are not saved. Turn on in Settings → Dictation.")
         history.saveEnabled = true
         await history.start().value
         XCTAssertEqual(history.savingDisclosure,

@@ -1,9 +1,12 @@
-import Foundation
+import AppKit
 import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
     static let notePushToTalk = Self("notePushToTalk")
     static let noteToggle = Self("noteToggle")
+    static let repasteLastDictation = Self("repasteLastDictation")
+    static let cancelRecording = Self("cancelRecording", default: Shortcut(.escape))
+    static let cancelRecordingWhileHeld = Self("cancelRecordingWhileHeld")
 
     /// Hold to record, release to transcribe.
     ///
@@ -40,7 +43,7 @@ struct KeyPressFilter {
     }
 }
 
-/// Wires the two global shortcuts to plain callbacks. KeyboardShortcuts invokes its handlers on
+/// Wires the global shortcuts to plain callbacks. KeyboardShortcuts invokes its handlers on
 /// the main thread (Carbon event handler), so everything here is main-actor isolated.
 @MainActor
 final class HotkeyManager {
@@ -48,7 +51,9 @@ final class HotkeyManager {
     private var toggleFilter = KeyPressFilter()
     private var notePushFilter = KeyPressFilter()
     private var noteToggleFilter = KeyPressFilter()
+    private var repasteFilter = KeyPressFilter()
     private var registered = false
+    private var cancellationEnabled = false
 
     /// Idempotent. Callbacks receive de-duplicated events (no key-repeat).
     func register(
@@ -57,10 +62,24 @@ final class HotkeyManager {
         onToggle: @escaping () -> Void,
         onNoteDown: @escaping () -> Void,
         onNoteUp: @escaping () -> Void,
-        onNoteToggle: @escaping () -> Void
+        onNoteToggle: @escaping () -> Void,
+        onRepaste: @escaping () -> Void,
+        onCancel: @escaping () -> Void
     ) {
         guard !registered else { return }
         registered = true
+
+        KeyboardShortcuts.onKeyDown(for: .cancelRecording, action: onCancel)
+        KeyboardShortcuts.onKeyDown(for: .cancelRecordingWhileHeld, action: onCancel)
+        KeyboardShortcuts.disable(.cancelRecording, .cancelRecordingWhileHeld)
+
+        KeyboardShortcuts.onKeyDown(for: .repasteLastDictation) { [weak self] in
+            guard let self, self.repasteFilter.registerDown() else { return }
+            onRepaste()
+        }
+        KeyboardShortcuts.onKeyUp(for: .repasteLastDictation) { [weak self] in
+            self?.repasteFilter.registerUp()
+        }
 
         KeyboardShortcuts.onKeyDown(for: .notePushToTalk) { [weak self] in
             guard let self, self.notePushFilter.registerDown() else { return }
@@ -93,6 +112,20 @@ final class HotkeyManager {
         }
         KeyboardShortcuts.onKeyUp(for: .toggleToTalk) { [weak self] in
             self?.toggleFilter.registerUp()
+        }
+    }
+
+    func setRecording(_ recording: Bool) {
+        guard registered, cancellationEnabled != recording else { return }
+        cancellationEnabled = recording
+        if recording {
+            // Hold shortcuts keep their modifiers pressed. Register that Escape combination too.
+            let modifiers = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift])
+            let heldEscape = modifiers.isEmpty ? nil : KeyboardShortcuts.Shortcut(.escape, modifiers: modifiers)
+            KeyboardShortcuts.setShortcut(heldEscape, for: .cancelRecordingWhileHeld)
+            KeyboardShortcuts.enable(.cancelRecording, .cancelRecordingWhileHeld)
+        } else {
+            KeyboardShortcuts.disable(.cancelRecording, .cancelRecordingWhileHeld)
         }
     }
 }

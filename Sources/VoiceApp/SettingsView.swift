@@ -4,141 +4,343 @@ import KeyboardShortcuts
 import SwiftUI
 import VoiceAppCore
 
+enum SettingsPage: String, CaseIterable {
+    case dictation = "Dictation"
+    case shortcuts = "Shortcuts"
+    case models = "Speech models"
+    case dictionary = "Dictionary"
+    case learning = "Learning"
+    case cloud = "Cloud correction"
+    case permissions = "Permissions"
+    case updates = "Updates"
+
+    var icon: String {
+        switch self {
+        case .dictation: return "waveform"
+        case .shortcuts: return "keyboard"
+        case .models: return "cpu"
+        case .dictionary: return "book.closed"
+        case .learning: return "text.badge.checkmark"
+        case .cloud: return "cloud"
+        case .permissions: return "hand.raised"
+        case .updates: return "arrow.triangle.2.circlepath"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .dictation: return "Choose how VoiceApp records, cleans up and pastes your words."
+        case .shortcuts: return "Choose how to start dictation, save a note or speak about selected text."
+        case .models: return "Speech recognition runs on this Mac. Your audio stays here."
+        case .dictionary: return "Set the spelling of names, products and technical terms."
+        case .learning: return "Review edits you make after pasting before adding them to your dictionary."
+        case .cloud: return "Optionally use the surrounding sentence to fix misheard words."
+        case .permissions: return "Control what VoiceApp can do on this Mac."
+        case .updates: return "Check for a newer version and install it without leaving VoiceApp."
+        }
+    }
+}
+
 struct SettingsView: View {
+    var openCorrectionReview: () -> Void = {}
     @EnvironmentObject private var modelManager: ModelManager
     @EnvironmentObject private var updater: Updater
     @EnvironmentObject private var history: DictationHistory
+    @ObservedObject private var microphones = MicrophoneSelection.shared
     @AppStorage(ModifierKey.Action.pushToTalk.defaultsKey) private var pushToTalkModifier = ModifierKey.rightOption.rawValue
     @AppStorage(ModifierKey.Action.toggleToTalk.defaultsKey) private var toggleModifier = ModifierKey.none.rawValue
+    @State private var modifierConflict: String?
 
     @AppStorage(TextInserter.keepOnClipboardKey) private var keepOnClipboard = false
     @AppStorage("playFeedbackSounds") private var playFeedbackSounds = true
 
-    var body: some View {
-        Form {
-            Section {
-                ForEach(TranscriptionModel.all) { model in
-                    ModelRow(model: model)
-                }
-                if let error = modelManager.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.warning)
-                        .font(.callout)
-                }
-            } header: {
-                SectionTitle("Model")
-            } footer: {
-                Text("Models are stored in ~/Library/Application Support/VoiceApp/models. The first load of a model can take a minute while Core ML optimizes it for this Mac.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-            }
+    @Binding var page: SettingsPage
 
-            Section {
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 9) {
+                    Image(systemName: "waveform").font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(Theme.wave)
+                    Text("VoiceApp").font(.system(size: 17, weight: .semibold))
+                }
+                .padding(.leading, 10)
+                .padding(.vertical, 16)
+
+                ForEach(SettingsPage.allCases, id: \.self) { item in
+                    if item == .dictionary || item == .permissions {
+                        Divider().padding(.vertical, 8)
+                    }
+                    Button {
+                        page = item
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon).frame(width: 19)
+                                .foregroundStyle(page == item ? Theme.neon : Theme.textSecondary)
+                            Text(item.rawValue)
+                        }
+                        .font(.system(size: 13, weight: page == item ? .semibold : .regular))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(page == item ? Theme.neon.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? .isSelected : [])
+                }
+                Spacer()
+                Text("Version \(updater.currentVersion)")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+                    .padding(10)
+            }
+            .padding(12)
+            .frame(width: 190)
+            .background(Theme.surface.opacity(0.55))
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(page.rawValue).font(.system(size: 22, weight: .semibold))
+                    Text(page.summary).font(.callout).foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.top, 24)
+                .padding(.horizontal, 22)
+                Form {
+                    switch page {
+                    case .dictation:
+                        if modelManager.downloadedModels.isEmpty {
+                            Button("Choose a speech model to start dictating") { page = .models }
+                                .buttonStyle(NeonButtonStyle(prominent: true))
+                        }
+                        CleanupSection()
+                        input
+                        DictationHUDSettings()
+                        behavior
+                    case .shortcuts: shortcuts
+                    case .models: models
+                    case .dictionary: DictionarySection()
+                    case .learning: CorrectionLearningSection(openReview: openCorrectionReview)
+                    case .cloud: CorrectionSection()
+                    case .permissions: PermissionsSection()
+                    case .updates: updates
+                    }
+                }
+                .id(page)
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .background(Theme.background)
+        .foregroundStyle(Theme.textPrimary)
+        .tint(Theme.neon)
+        .preferredColorScheme(.dark)
+        .frame(width: 780, height: 640)
+    }
+
+    @ViewBuilder private var models: some View {
+        Section {
+            if let model = modelManager.selectedModel, model.engine == .parakeet {
+                LabeledContent("Spoken language", value: "Detected automatically by Parakeet")
+            } else if let model = modelManager.selectedModel, !model.isMultilingual {
+                LabeledContent("Spoken language", value: "English only")
+            } else {
                 Picker("Spoken language", selection: $modelManager.languageCode) {
                     ForEach(TranscriptionLanguage.all) { language in
                         Text(language.name).tag(language.code)
                     }
                 }
-                if let model = modelManager.selectedModel, model.engine == .parakeet {
-                    Text("\(model.displayName) detects the language automatically; this setting is ignored.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                } else if let model = modelManager.selectedModel, !model.isMultilingual {
-                    Text("\(model.displayName) is English-only; this setting is ignored.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-            } header: {
-                SectionTitle("Language")
             }
-
-            Section {
-                Picker("Push to talk — hold key", selection: $pushToTalkModifier) {
-                    ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                ValidatedShortcutRecorder("Push to talk — key combo", name: .pushToTalk)
-                Picker("Toggle to talk — tap key", selection: $toggleModifier) {
-                    ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                ValidatedShortcutRecorder("Toggle to talk — key combo", name: .toggleToTalk)
-                ValidatedShortcutRecorder("Note — push to talk", name: .notePushToTalk)
-                ValidatedShortcutRecorder("Note — toggle", name: .noteToggle)
-                Text("Note shortcuts start unbound. Notes are always saved locally and never pasted.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                if pushToTalkModifier == toggleModifier, pushToTalkModifier != ModifierKey.none.rawValue {
-                    Label("Both use the same key; it will act as push to talk.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.warning)
-                        .font(.callout)
-                }
-            } header: {
-                SectionTitle("Shortcuts")
-            } footer: {
-                Text("Push to talk records while held. Toggle starts on the first press and stops on the second. A single modifier key (hold/tap key) needs Accessibility permission and is ignored when combined with other keys, so typing ⌥-characters still works. Key combos work without it.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-
-            Section {
-                Toggle("Keep transcript on clipboard after pasting", isOn: $keepOnClipboard)
-                Toggle("Play start/stop sounds", isOn: $playFeedbackSounds)
-                Toggle("Save dictation history", isOn: $history.saveEnabled)
-                if history.isOpening {
-                    Label("Opening dictation history…", systemImage: "hourglass")
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                if let error = history.storeError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.warning)
-                }
-                if let error = history.saveError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.warning)
-                }
-            } header: {
-                SectionTitle("Behavior")
-            } footer: {
-                Text("By default, VoiceApp restores your previous clipboard after pasting. History is saved locally; turning it off keeps existing records. Open History from the menu to search or delete them.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .toggleStyle(.switch)
-
-            DictionarySection()
-
-            CorrectionSection()
-
-            Section {
-                Toggle("Check for updates automatically", isOn: Binding(
-                    get: { updater.automaticallyChecksForUpdates },
-                    set: { updater.automaticallyChecksForUpdates = $0 }
-                ))
-                .toggleStyle(.switch)
-                HStack {
-                    Text("Version \(updater.currentVersion)")
-                        .foregroundStyle(Theme.textSecondary)
-                    Spacer()
-                    Button("Check for Updates…") { updater.checkForUpdates() }
-                        .buttonStyle(NeonButtonStyle())
-                        .disabled(!updater.canCheckForUpdates)
-                }
-            } header: {
-                SectionTitle("Updates")
-            } footer: {
-                Text("New versions are downloaded from the project's GitHub releases and installed when VoiceApp next quits or relaunches.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-
-            PermissionsSection()
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
-        .foregroundStyle(Theme.textPrimary)
-        .tint(Theme.neon)
-        .preferredColorScheme(.dark)
-        .frame(width: 540, height: 640)
+        Section {
+            ForEach(TranscriptionModel.all) { model in
+                ModelRow(model: model)
+            }
+            if let error = modelManager.lastError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.warning)
+                    .font(.callout)
+            }
+        } header: {
+            SectionTitle("Available models")
+        } footer: {
+            Text("Download one model to get started. The first load can take a minute. You can switch models from the menu bar.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    @ViewBuilder private var input: some View {
+        Section {
+            Picker("Input device", selection: $microphones.preferredUID) {
+                Text("System default").tag("")
+                ForEach(microphones.inventory.devices) { device in
+                    Text(device.name).tag(device.uid)
+                }
+                if !microphones.preferredUID.isEmpty, microphones.selectedDevice == nil {
+                    Text("\(microphones.unavailableName) (disconnected)").tag(microphones.preferredUID)
+                }
+            }
+            Text(microphones.status)
+                .font(.callout)
+                .foregroundStyle(microphones.selectedDevice == nil ? Theme.warning : Theme.textSecondary)
+        } header: {
+            SectionTitle("Microphone")
+        } footer: {
+            Text("System default follows your Mac. Choose a specific microphone to use only that device, starting with your next recording.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    @ViewBuilder private var shortcuts: some View {
+        Section {
+            Picker("Push to talk — hold key", selection: modifierBinding(for: .pushToTalk)) {
+                ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            ValidatedShortcutRecorder("Push to talk — key combo", name: .pushToTalk)
+            Picker("Toggle to talk — tap key", selection: modifierBinding(for: .toggleToTalk)) {
+                ForEach(ModifierKey.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            ValidatedShortcutRecorder("Toggle to talk — key combo", name: .toggleToTalk)
+            ValidatedShortcutRecorder("Re-paste last dictation", name: .repasteLastDictation)
+            Text("Press Esc to discard a recording. Re-paste inserts the latest recent dictation at the cursor without saving a second copy.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+            if let modifierConflict {
+                Text(modifierConflict).font(.callout).foregroundStyle(Theme.warning)
+            }
+            if pushToTalkModifier == toggleModifier, pushToTalkModifier != ModifierKey.none.rawValue {
+                Label("Both use the same key. Hold it for push to talk.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.warning)
+                    .font(.callout)
+            }
+        } header: {
+            SectionTitle("Dictation")
+        } footer: {
+            Text("Hold to record and release to paste. For toggle, press once to start and again to stop. Single keys like Option need Accessibility access. Key combinations can start recording without it.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        Section {
+            ValidatedShortcutRecorder("Note — push to talk", name: .notePushToTalk)
+            ValidatedShortcutRecorder("Note — toggle", name: .noteToggle)
+        } header: {
+            SectionTitle("Voice notes")
+        } footer: {
+            Text("Set either shortcut to save a note on this Mac. Notes skip speech cleanup and cloud correction and are never pasted.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        }
+        SelectionPreviewSettings()
+    }
+
+    @ViewBuilder private var behavior: some View {
+        Section {
+            Toggle("Keep transcript on clipboard after pasting", isOn: $keepOnClipboard)
+            Toggle("Play sounds when recording starts and stops", isOn: $playFeedbackSounds)
+            Toggle("Save dictation history", isOn: $history.saveEnabled)
+            if history.isOpening {
+                Label("Opening dictation history…", systemImage: "hourglass")
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if let error = history.storeError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.warning)
+            }
+            if let error = history.saveError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.warning)
+            }
+        } header: {
+            SectionTitle("Pasting and history")
+        } footer: {
+            Text("When clipboard saving is off, VoiceApp restores your previous clipboard. Turning history off keeps existing entries on this Mac.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .toggleStyle(.switch)
+    }
+
+    @ViewBuilder private var updates: some View {
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .font(.system(size: 34)).foregroundStyle(Theme.wave)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("VoiceApp \(updater.currentVersion)").font(.headline)
+                    Text("Build \(updater.buildNumber)").font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer()
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .buttonStyle(NeonButtonStyle(prominent: true))
+                    .disabled(!updater.canCheckForUpdates)
+            }
+            .padding(.vertical, 6)
+            if let lastCheck = updater.lastCheck {
+                LabeledContent("Last checked") {
+                    Text(lastCheck, format: .dateTime.month().day().hour().minute())
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        } footer: {
+            Text("When a release is available, choose Install Update. VoiceApp downloads the signed update and offers to relaunch.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        }
+        Section {
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { updater.automaticallyChecksForUpdates },
+                set: { updater.automaticallyChecksForUpdates = $0 }
+            ))
+            Toggle("Download updates automatically", isOn: Binding(
+                get: { updater.automaticallyDownloadsUpdates },
+                set: { updater.automaticallyDownloadsUpdates = $0 }
+            ))
+            .disabled(!updater.automaticallyChecksForUpdates)
+        } header: {
+            SectionTitle("Automatic updates")
+        } footer: {
+            Text("Automatic checks run about every six hours. Downloaded updates can install when you quit VoiceApp.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        }
+        .toggleStyle(.switch)
+    }
+
+    private func modifierBinding(for action: ModifierKey.Action) -> Binding<String> {
+        Binding(get: { action == .pushToTalk ? pushToTalkModifier : toggleModifier }, set: { candidate in
+            let previous = action == .pushToTalk ? pushToTalkModifier : toggleModifier
+            let other = action == .pushToTalk ? toggleModifier : pushToTalkModifier
+            let result = ShortcutValidation.resolve(candidate: candidate == ModifierKey.none.rawValue ? nil : candidate,
+                previous: previous, others: [other == ModifierKey.none.rawValue ? nil : other])
+            modifierConflict = result.message
+            guard result.message == nil else { return }
+            if action == .pushToTalk { pushToTalkModifier = candidate }
+            else { toggleModifier = candidate }
+        })
+    }
+}
+
+private struct CleanupSection: View {
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .pushToTalk)) private var hold = DictationCleanupMode.verbatim
+    @AppStorage(DictationCleanupMode.preferenceKey(for: .toggle)) private var toggle = DictationCleanupMode.verbatim
+
+    var body: some View {
+        Section {
+            cleanupToggle("Push to talk", selection: $hold)
+            cleanupToggle("Toggle to talk", selection: $toggle)
+        } header: {
+            SectionTitle("Speech cleanup")
+        } footer: {
+            Text("Removes fillers and stutters locally. “Um, I need need help” becomes “I need help”. Voice notes keep their original wording.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private func cleanupToggle(_ title: String, selection: Binding<DictationCleanupMode>) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { selection.wrappedValue == .removeFillers },
+            set: { selection.wrappedValue = $0 ? .removeFillers : .verbatim }
+        ))
+        .toggleStyle(.switch)
     }
 }
 
@@ -152,9 +354,9 @@ private final class ShortcutChanges: ObservableObject {
 
 /// The recorder persists before calling onChange; restore the last accepted value on conflict.
 /// A duplicate saved by an earlier build is shown too, never silently disabled.
-private struct ValidatedShortcutRecorder: View {
-    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle]
-    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle"]
+struct ValidatedShortcutRecorder: View {
+    private static let names: [KeyboardShortcuts.Name] = [.pushToTalk, .toggleToTalk, .notePushToTalk, .noteToggle, .repasteLastDictation] + SelectionShortcuts.names
+    private static let titles = ["Push to talk — key combo", "Toggle to talk — key combo", "Note — push to talk", "Note — toggle", "Re-paste last dictation"] + SelectionShortcuts.titles
     let title: String
     let name: KeyboardShortcuts.Name
     @State private var accepted: KeyboardShortcuts.Shortcut?
@@ -180,7 +382,8 @@ private struct ValidatedShortcutRecorder: View {
         let _ = changes.count
         KeyboardShortcuts.Recorder(title, name: name) { candidate in
             let result = ShortcutValidation.resolve(candidate: candidate, previous: accepted,
-                others: Self.names.filter { $0 != name }.map { KeyboardShortcuts.getShortcut(for: $0) })
+                others: Self.names.filter { $0 != name }.map { KeyboardShortcuts.getShortcut(for: $0) },
+                isReserved: { $0.key == .escape })
             message = result.message
             accepted = result.value
             if result.message != nil { KeyboardShortcuts.setShortcut(result.value, for: name) }
@@ -330,7 +533,7 @@ private struct DictionarySection: View {
             }
 
             if !dictionary.isLoading && dictionary.storeError == nil && dictionary.terms.isEmpty {
-                Text("Add spellings and spoken aliases (for example, \"Mac\" with aliases \"MEC, Meg\"). VoiceApp replaces aliases before pasting.")
+                Text("For example, add “VoiceApp” as a term and “voice app” as an alias. When VoiceApp hears the alias, it pastes the term instead.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             } else if filteredTerms.isEmpty && !dictionary.terms.isEmpty {
@@ -353,9 +556,9 @@ private struct DictionarySection: View {
                 .frame(height: 220)
             }
         } header: {
-            SectionTitle("Dictionary")
+            SectionTitle("Terms and aliases")
         } footer: {
-            Text("Terms and aliases (up to \(DictionaryTerm.maximumLength) characters and Unicode scalars each) match whole words case-insensitively before pasting and are stored locally.")
+            Text("VoiceApp matches whole words regardless of capitalization. Terms and aliases are stored on this Mac.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -487,7 +690,7 @@ private struct DictionarySection: View {
                     .font(.headline)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Term")
+                    Text("Term to paste")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                     TextField("e.g. Mac", text: $text)
@@ -495,7 +698,7 @@ private struct DictionarySection: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Aliases (comma-separated)")
+                    Text("What VoiceApp hears instead (comma-separated aliases)")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                     TextField("e.g. MEC, Meg", text: $aliasesText)
@@ -580,9 +783,9 @@ private struct ModelRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            Image(systemName: isSelected && modelManager.isReady ? "checkmark.circle.fill" : "waveform")
                 .foregroundStyle(isSelected ? Theme.neon : Theme.textSecondary)
-                .neonGlow(isSelected, radius: 4)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.displayName).font(.body.weight(isSelected ? .semibold : .regular))
@@ -608,7 +811,8 @@ private struct ModelRow: View {
         switch modelManager.downloadState(for: model.id) {
         case .notDownloaded:
             Button("Download") { modelManager.download(model.id) }
-                .buttonStyle(NeonButtonStyle(prominent: true))
+                .buttonStyle(NeonButtonStyle(prominent: isSelected))
+                .accessibilityLabel("Download \(model.displayName)")
 
         case .downloading(let progress):
             ProgressView(value: progress)
@@ -631,7 +835,8 @@ private struct ModelRow: View {
                 selectedStatus
             } else {
                 Button("Use") { modelManager.selectedModelID = model.id }
-                    .buttonStyle(NeonButtonStyle(prominent: true))
+                    .buttonStyle(NeonButtonStyle())
+                    .accessibilityLabel("Use \(model.displayName)")
             }
             Button(role: .destructive) {
                 modelManager.delete(model.id)
@@ -681,28 +886,28 @@ private struct PermissionsSection: View {
                 detail: "Needed to record your voice.",
                 granted: microphoneGranted
             ) {
-                Button("Grant") {
+                Button("Allow…") {
                     Task {
                         let granted = await Permissions.requestMicrophone()
                         if !granted { Permissions.openMicrophoneSettings() }
                         refresh()
                     }
                 }
-                Button("Open Settings") { Permissions.openMicrophoneSettings() }
+                Button("System Settings…") { Permissions.openMicrophoneSettings() }
             }
 
             PermissionRow(
                 title: "Accessibility",
-                detail: "Needed to paste text and to use a single modifier key as shortcut.",
+                detail: "Allows automatic paste, single-key shortcuts and explicit selection capture.",
                 granted: accessibilityGranted
             ) {
-                Button("Grant") { Permissions.promptAccessibility() }
-                Button("Open Settings") { Permissions.openAccessibilitySettings() }
+                Button("Allow…") { Permissions.promptAccessibility() }
+                Button("System Settings…") { Permissions.openAccessibilitySettings() }
             }
         } header: {
-            SectionTitle("Permissions")
+            SectionTitle("System access")
         } footer: {
-            Text("After rebuilding the app you may need to remove and re-add it under Accessibility.")
+            Text("If automatic paste stops working after an update, check VoiceApp in System Settings → Privacy & Security → Accessibility.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -728,7 +933,7 @@ private struct PermissionRow<Actions: View>: View {
                 .foregroundStyle(granted ? Theme.neon : Theme.danger)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                Text(granted ? "Granted" : detail)
+                Text(granted ? "Granted. " + detail : detail)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -744,16 +949,9 @@ private struct PermissionRow<Actions: View>: View {
 // MARK: - Cloud correction
 
 private struct CorrectionSection: View {
-    private struct RunningAppOption: Identifiable {
-        let bundleID: String
-        let name: String
-        var id: String { bundleID }
-    }
-
     @EnvironmentObject private var correction: CloudCorrectionService
     @State private var apiKeyInput = ""
     @State private var excludedBundleInput = ""
-    @State private var runningApps: [RunningAppOption] = []
 
     private var hasSavedKey: Bool {
         correction.hasKey(for: correction.selectedProvider)
@@ -772,6 +970,8 @@ private struct CorrectionSection: View {
             Toggle("Correct dictations with a cloud model", isOn: $correction.isEnabled)
                 .toggleStyle(.switch)
 
+            Text("When enabled, the provider receives your transcript, dictionary terms and the destination app’s name. Audio and voice notes stay on this Mac.")
+                .font(.callout).foregroundStyle(Theme.textSecondary)
             if correction.isEnabled && !hasSavedKey {
                 Label(
                     "Add an \(correction.selectedProvider.displayName) API key below before cloud correction runs.",
@@ -783,7 +983,7 @@ private struct CorrectionSection: View {
 
             if correction.isCircuitOpen {
                 Label(
-                    "Paused for 5 minutes after 3 consecutive failures. Dictation uses dictionary text until then.",
+                    "Paused for 5 minutes after 3 failures. Local dictionary and cleanup settings still apply.",
                     systemImage: "exclamationmark.triangle"
                 )
                 .foregroundStyle(Theme.warning)
@@ -826,7 +1026,7 @@ private struct CorrectionSection: View {
                         .buttonStyle(NeonButtonStyle())
                     }
                 }
-                Text("Stored in your macOS login Keychain (not synced to iCloud; may transfer via Migration Assistant).")
+                Text("Saved in your login Keychain. Migration Assistant can transfer it to a new Mac.")
                     .font(.caption2)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -857,7 +1057,7 @@ private struct CorrectionSection: View {
                     .disabled(!hasSavedKey)
                 }
 
-                Button("Test") {
+                Button(trimmedAPIKeyInput.isEmpty ? "Test" : "Save & test") {
                     runTest()
                 }
                 .buttonStyle(NeonButtonStyle())
@@ -881,7 +1081,8 @@ private struct CorrectionSection: View {
                             .foregroundStyle(Theme.textSecondary)
                     }
                     Spacer()
-                    Menu("Add Running App…") {
+                    Menu("Exclude app…") {
+                        let runningApps = RunningAppOption.available()
                         if runningApps.isEmpty {
                             Text("No other running apps")
                         } else {
@@ -892,11 +1093,10 @@ private struct CorrectionSection: View {
                             }
                         }
                     }
-                    .onAppear { refreshRunningApps() }
                 }
 
                 HStack(spacing: 8) {
-                    TextField("Bundle ID (e.g. com.apple.Terminal)", text: $excludedBundleInput)
+                    TextField("Bundle ID", text: $excludedBundleInput, prompt: Text("com.apple.Terminal"))
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { addExcludedInput() }
 
@@ -915,7 +1115,7 @@ private struct CorrectionSection: View {
                     ForEach(correction.excludedBundleIDs, id: \.self) { bundleID in
                         HStack {
                             VStack(alignment: .leading, spacing: 1) {
-                                if let appName = appName(for: bundleID) {
+                                if let appName = RunningAppOption.appName(for: bundleID) {
                                     Text(appName)
                                         .font(.callout.weight(.medium))
                                     Text(bundleID)
@@ -941,14 +1141,13 @@ private struct CorrectionSection: View {
                 }
             }
         } header: {
-            SectionTitle("Correction")
+            SectionTitle("Provider and model")
         } footer: {
             Text(correction.selectedProvider.privacyNotice)
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
         }
         .task {
-            refreshRunningApps()
             await correction.refreshKeyPresence()
             if hasSavedKey {
                 await correction.refreshModels()
@@ -1031,14 +1230,20 @@ private struct CorrectionSection: View {
         correction.addExcludedBundleID(trimmedExcludedBundleInput)
         excludedBundleInput = ""
     }
+}
 
-    private func refreshRunningApps() {
+struct RunningAppOption: Identifiable {
+    let bundleID: String
+    let name: String
+    var id: String { bundleID }
+
+    static func available() -> [Self] {
         let ownBundleID = Bundle.main.bundleIdentifier
         var seen: Set<String> = []
-        runningApps = NSWorkspace.shared.runningApplications.compactMap { app in
+        return NSWorkspace.shared.runningApplications.compactMap { app in
             guard let bundleID = app.bundleIdentifier,
                   bundleID != ownBundleID,
-                  app.activationPolicy != .prohibited,
+                  app.activationPolicy == .regular,
                   seen.insert(bundleID.lowercased()).inserted else {
                 return nil
             }
@@ -1047,7 +1252,7 @@ private struct CorrectionSection: View {
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private func appName(for bundleID: String) -> String? {
+    static func appName(for bundleID: String) -> String? {
         if let running = NSWorkspace.shared.runningApplications.first(where: {
             $0.bundleIdentifier?.caseInsensitiveCompare(bundleID) == .orderedSame
         }), let name = running.localizedName {

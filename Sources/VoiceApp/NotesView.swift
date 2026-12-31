@@ -91,7 +91,7 @@ struct NotesView: View {
                 .overlay {
                     if history.notes.isEmpty && !history.isOpening && !history.isSearchingNotes {
                         ContentUnavailableView(history.noteQuery.isEmpty ? "No notes yet" : "No matching notes",
-                            systemImage: "note.text", description: Text("Set a note shortcut in Settings, then speak a thought."))
+                            systemImage: "note.text", description: Text(history.remindersOnly ? "Turn off the reminder filter to see all notes." : "Set a voice note shortcut in Settings → Shortcuts, then speak a thought."))
                     }
                 }
                 .onChange(of: history.focusedNoteID) { _, id in
@@ -99,7 +99,7 @@ struct NotesView: View {
                 }
             }
             HStack {
-                Text("Saved on this Mac. Note shortcuts are configured in Settings.")
+                Text("Saved on this Mac. Set up note recording in Settings → Shortcuts.")
                     .font(.caption).foregroundStyle(Theme.textSecondary)
                 Spacer()
                 if history.hasMoreNotes {

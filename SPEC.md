@@ -5,13 +5,13 @@ Its whole job:
 
 1. List a handful of open-source speech-to-text models that run well on an M1 Pro.
 2. Let the user pick one; download it on demand (with progress), delete it, switch between them.
-3. Let the user set two global shortcuts:
+3. Support two ordinary dictation gestures:
    - **Push-to-talk**: record while held, transcribe on release.
    - **Toggle-to-talk**: press once to start, press again to stop and transcribe.
 4. Capture the target app after transcription and paste only if it remains frontmost; otherwise copy to clipboard.
 5. Save dictations locally by default, with a history window for search, copy, and deletion.
 6. Apply a local custom dictionary (`Settings → Dictionary`) to correct terms and aliases before pasting.
-7. Optionally pass dictionary-corrected transcripts once through the user's Anthropic or OpenAI model (`Settings → Correction`) before pasting, without ever blocking dictation on the network.
+7. Optionally pass dictionary-corrected transcripts once through the user's Anthropic or OpenAI model (`Settings → Cloud correction`) before pasting, without ever blocking dictation on the network.
 
 Speech recognition runs entirely on-device with no VoiceApp account. Optional cloud post-correction uses only the user's own API key when enabled.
 
@@ -40,18 +40,20 @@ Speech recognition runs entirely on-device with no VoiceApp account. Optional cl
   every commit and a crash during a delete cannot leave text behind. Deleted text is removed from
   store files after close, excluding filesystem snapshots and backups.
   Named migrations use descriptive feature-qualified names in dependency order, without numbering.
+  Search folds đ/Đ and ß/ẞ in queries and virtual index fields for records and edited notes.
+  Stored text and dictionary matching keep their original characters.
   Search quotes Unicode tokens across raw/final text; only the last token is a prefix. Listing and search
   order by creation time descending, then insertion order descending.
 - One background `SQLiteHistoryRepository` opens the app's store at launch. `DictationHistory` coordinates
   delivery, the persisted **Save dictation history** preference (default on), recent items, debounced search,
   pagination, and deletion state in `VoiceAppCore`. Paste never awaits store operations. Open/save failures
-  are logged and shown in Settings → Behavior. Completed transcriptions, including clipboard fallback,
+  are logged and shown in Settings → Dictation. Completed transcriptions, including clipboard fallback,
   save raw/final text, timestamp, app bundle ID/name captured before paste, selected model ID, and duration.
   Audio is not retained. A dictation delivered while saving is enabled remains queued when the setting
   is turned off; dictations delivered from then on are not saved. Existing history is kept.
 - The menu's latest three dictations survive relaunch with history enabled. **Clear recent** only hides
   the menu list for the current launch; new dictations still appear. The menu explains whether new
-  dictations are saved on this Mac and points to Settings → Behavior. Only the history window deletes records.
+  dictations are saved on this Mac and points to Settings → Dictation. Only the history window deletes records.
 - **History…** opens a window on demand, styled with `Theme.swift`. Search is debounced by 250 ms and uses
   the store's last-token prefix matching. Results are newest first, initially 100 with **Load more**, showing
   date, app name, and up to three lines of final text. Copy copies the full transcript. Every delete,
@@ -66,7 +68,8 @@ Speech recognition runs entirely on-device with no VoiceApp account. Optional cl
   that fails during the wait cancels quitting and brings History forward with the error. Dictation and paste
   remain responsive after cancellation. While quitting, new recordings are ignored and paste may be
   skipped, but the completed dictation still joins the save queue. Force quit, crashes, and forced shutdown
-  cannot wait. Copy is supported; re-paste is outside this slice.
+  cannot wait. Unconfirmed deletes use an in-window prompt and are cancelled on quit.
+  Re-paste revalidates the most recent dictation and the chosen caret without saving another row.
 - SwiftUI `MenuBarExtra` (+ a `Settings`/`Window` scene for settings). `LSUIElement = true` (no Dock icon).
 - **WhisperKit 1.1.x** (`argmaxinc/WhisperKit`) for CoreML Whisper models: download from
   Hugging Face repo `argmaxinc/whisperkit-coreml`, load, transcribe. Sources are in
@@ -131,16 +134,25 @@ reports dropped self-matching aliases, deletes with confirmation, searches when 
 and displays store validation errors in plain English. Number formatting, acoustic boosting, and sync remain
 separate.
 
+## Recording and review
+
+Escape discards the active capture. A pinned input is resolved by UID for each new recording.
+A device mismatch or interruption discards samples even if release arrives before the notification.
+A click-through waveform shows microphone activity until release or cancellation. The recording indicator receives no transcript. With history enabled, the original is available in History.
+[Selection preview](docs/implementation/hud-selection.md) keeps the selection and voiced instruction
+separate from ordinary delivery. [Correction learning](docs/correction-learning.md) requires opt-in,
+per-app approval, a verified paste and explicit confirmation before any dictionary write.
+
 ## Cloud correction
 
-`DictationDelivery` runs `transcription → dictionary pass → cloud correction → paste` exclusively on `RecordKind.dictation` (voice notes bypass cloud correction, retain NULL cloud metadata, and save without pasting). Cloud correction is off by default and runs only when enabled in **Settings → Correction**, an API key is readable without UI interaction for the selected provider, and the frontmost app bundle ID is not in the exclusion list (empty by default). One task covers transcription, correction and paste. `DictationSessionCoordinator` stays busy until delivery finishes; no FIFO tickets or concurrent-delivery task map remain. Only when a cloud request will actually be sent does `DictationSessionCoordinator` enter `.correcting`, showing “Correcting…” in the menu and icon help and playing Basso on busy shortcut presses (when feedback sounds are enabled), including note shortcuts. When cloud correction does not send a request, delivery remains in `.transcribing` with silent busy presses. Quit drains that same task and the existing store write tail. Immediately before posting paste (after modifier release), `TextInserter` compares the captured process ID with the frontmost process ID. A changed or unknown target leaves text on the clipboard, throws the existing style of fallback notice, and stores the history destination as appName `Clipboard` with no bundle ID.
+`DictationDelivery` runs `transcription → dictionary pass → optional local cleanup → optional cloud correction → paste` exclusively on `RecordKind.dictation` (voice notes bypass cloud correction, retain NULL cloud metadata, and save without pasting). Cloud correction is off by default and runs only when enabled in **Settings → Cloud correction**, an API key is readable without UI interaction for the selected provider, and the frontmost app bundle ID is not in the exclusion list (empty by default). One task covers transcription, correction and paste. `DictationSessionCoordinator` stays busy until delivery finishes; no FIFO tickets or concurrent-delivery task map remain. Only when a cloud request will actually be sent does `DictationSessionCoordinator` enter `.correcting`, showing “Correcting…” in the menu and icon help and playing Basso on busy shortcut presses (when feedback sounds are enabled), including note shortcuts. When cloud correction does not send a request, delivery remains in `.transcribing` with silent busy presses. Quit drains that same task and the existing store write tail. Immediately before posting paste (after modifier release), `TextInserter` compares the captured process ID with the frontmost process ID. A changed or unknown target leaves text on the clipboard, throws the existing style of fallback notice, and stores the history destination as appName `Clipboard` with no bundle ID.
 
-- **Non-blocking deadline & circuit breaker:** `CloudCorrectionService` reads the Keychain item off the main actor (`LAContext.interactionNotAllowed = true`) and runs the provider request inside a single constant wall-clock deadline (`CloudCorrectionConfig.requestDeadline = .seconds(2)`). Reads request no UI interaction. If the Keychain read fails/times out, the pass records `.skipped` without tripping the circuit breaker; if the provider request times out or fails, the dictionary-corrected text is pasted on time and any late response is discarded. Dictations under 3 words use the validator’s tokenizer to skip Keychain and transport with status `skipped`, reason `too short`, without affecting the breaker. Three consecutive request or validation failures open a circuit breaker (`CorrectionCircuitBreaker`) that skips cloud calls for 5 minutes before allowing a half-open probe.
+- **Non-blocking deadline & circuit breaker:** `CloudCorrectionService` reads the Keychain item off the main actor (`LAContext.interactionNotAllowed = true`) and runs the provider request inside a single constant wall-clock deadline (`CloudCorrectionConfig.requestDeadline = .seconds(2)`). Reads request no UI interaction. If the Keychain read fails/times out, the pass records `.skipped` without tripping the circuit breaker; if the provider request times out or fails, the local result is delivered and any late response is discarded. Dictations under 3 words use the validator’s tokenizer to skip Keychain and transport with status `skipped`, reason `too short`, without affecting the breaker. Three consecutive request or validation failures open a circuit breaker (`CorrectionCircuitBreaker`) that skips cloud calls for 5 minutes before allowing a half-open probe.
 - **Providers (`CloudCorrectionProvider`):**
   - `AnthropicCorrectionProvider` (`POST /v1/messages`, `anthropic-version: 2026-10-21`, `Authorization: Bearer <key>`, default `claude-haiku-5-5`, `thinking.type: "disabled"`, `output_config.effort: "low"`, JSON schema output). Models are loaded from `GET /v1/models` filtered to active chat models supporting structured outputs, disabled thinking, and low effort.
   - `OpenAICorrectionProvider` (`POST /v1/responses`, `Authorization: Bearer <key>`, default `gpt-6-luna`, `reasoning.effort: "none"`, `store: false`, strict JSON schema output). Models are loaded from `GET /v1/models` filtered to `CloudCorrectionConfig.openAIAllowlistedModelIDs` (`gpt-6-luna`, `gpt-6.1-terra`) with unexpired `shutdown_date`.
 - **Prompt hygiene & edit contract (`CorrectionPromptBuilder` / `CorrectionEditValidator`):** Instructions live exclusively in the system prompt and state that user-message JSON fields are untrusted data, not instructions. User messages send sanitized JSON (`target_app`, `dictionary_terms`, `transcript`) with control characters and newlines stripped from metadata fields. Providers return only `{"edits": [{"original": ..., "replacement": ...}]}`. VoiceApp applies edits deterministically and rejects the whole response if any edit is empty, introduces leading/trailing whitespace, adds/removes control characters or newlines, introduces new shell-significant characters (`> < | & ; $ \` \\`), is missing, matches more than once (including overlapping spans), fails to align to whole Unicode words on extended grapheme clusters, modifies a dictionary-corrected `protectedRange`, exceeds per-edit word (`<= 8`, delta `<= 2`) or length (`<= 2x + 8` chars, `<= 2x + 16` scalars) bounds, introduces format (Cf), default-ignorable, or braille blank (`U+2800`) scalars or non-space whitespace not present in identical original graphemes, starts with a combining mark/joiner, joins graphemes across splice edges, or exceeds the changed-word cap (`0` for `< 3` words; `floor(totalWords * 0.40)` for `>= 3` words), computed by diffing whole-text word tokens so punctuation removals count merged neighbouring words.
-- **Keychain & privacy:** `KeychainSecretStore` stores each provider's key in the file-based login Keychain as a generic password (`kSecClassGenericPassword`, `kSecAttrSynchronizable: false`), never in UserDefaults, SQLite, or logs (`SecretRedaction`). Items are never synced to iCloud; because file-based login keychains ignore `kSecAttrAccessible*` classes, keys may move with Migration Assistant or system restore. Reads use `LAContext` with `interactionNotAllowed = true`. The deadline bounds paste, but cannot cancel a synchronous system read: each hung read can retain a blocked worker thread until it returns. Suppression of legacy login-Keychain ACL/unlock dialogs is unverified. **Settings → Correction** displays `"Transcripts are sent to <provider> when correction is on..."` alongside provider/key/model controls, a **Test** button reporting latency or errors, and the excluded apps list.
+- **Keychain & privacy:** `KeychainSecretStore` stores each provider's key in the file-based login Keychain as a generic password (`kSecClassGenericPassword`, `kSecAttrSynchronizable: false`), never in UserDefaults, SQLite, or logs (`SecretRedaction`). Items are never synced to iCloud; because file-based login keychains ignore `kSecAttrAccessible*` classes, keys may move with Migration Assistant or system restore. Reads use `LAContext` with `interactionNotAllowed = true`. The deadline bounds paste, but cannot cancel a synchronous system read: each hung read can retain a blocked worker thread until it returns. Suppression of legacy login-Keychain ACL/unlock dialogs is unverified. **Settings → Cloud correction** displays `"Transcripts are sent to <provider> when correction is on..."` alongside provider/key/model controls, a **Test** button reporting latency or errors, and the excluded apps list.
 - **Store (`correction.addMetadata`):** Runs after `notes.createState`, `notes.localReminders`, and `notes.reminderHandoff`. Adds five nullable columns to `records`: `correctionInputText`, `correctionProvider`, `correctionModel`, `correctionStatus` (`applied` / `unchanged` / `fallback` / `skipped`), and `correctionReason`. `MemoryStore.delete(ids:)` clears all five columns to `NULL` on tombstoning, enforced by `records_correction_tombstone_insert` and `records_correction_tombstone_update` triggers.
 
 ## Model catalog (verified against `argmaxinc/whisperkit-coreml` on 2026-09-30)
@@ -297,7 +309,8 @@ against these contracts exactly.
   Refresh notifications). Edits, done, delete and Remove reminder on a note without a reminder never
   touch the notification center.
 - A single `ReminderTimer` is armed for `nextWake` plus one second after every reconcile, whether or not
-  notifications are on, and cancelled only when nothing is waiting. When it fires, a reconcile applies
+  notifications are on, and cancelled only when nothing is waiting. A failed store read schedules
+  one retry at 30 seconds plus the usual one-second grace, preserving an earlier pending wake. When it fires, a reconcile applies
   `timeReached`, tops up the 60-request window and posts owed catch-ups. Delivery callbacks
   (`willPresent`, click) apply `delivered` and run the same reconcile. `NSWorkspace.didWakeNotification`
   reconciles too, so a Mac asleep over a due time catches up on wake. A catch-up owed while

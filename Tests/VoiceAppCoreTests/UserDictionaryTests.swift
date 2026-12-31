@@ -463,7 +463,7 @@ final class UserDictionaryTests: XCTestCase {
     }
 }
 
-private final class ExclusiveSQLiteLock: @unchecked Sendable {
+final class ExclusiveSQLiteLock: @unchecked Sendable {
     private let releaseSemaphore = DispatchSemaphore(value: 0)
     private let doneSemaphore = DispatchSemaphore(value: 0)
     private let stateLock = NSLock()

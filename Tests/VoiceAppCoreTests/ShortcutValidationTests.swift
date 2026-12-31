@@ -2,9 +2,20 @@ import XCTest
 @testable import VoiceAppCore
 
 final class ShortcutValidationTests: XCTestCase {
+    func testEscapeCannotBeAssignedAndClearingAReservedShortcutStillWorks() {
+        let rejected = ShortcutValidation.resolve(candidate: "escape", previous: "command-3", others: [],
+            isReserved: { $0 == "escape" })
+        XCTAssertEqual(rejected.value, "command-3")
+        XCTAssertEqual(rejected.message, "Escape is reserved for cancelling a recording. Choose a different key.")
+        let cleared = ShortcutValidation.resolve(candidate: nil, previous: "escape", others: [],
+            isReserved: { $0 == "escape" })
+        XCTAssertNil(cleared.value)
+        XCTAssertNil(cleared.message)
+    }
+
     func testEveryNoteDictationPairRejectsConflictInBothDirectionsAndKeepsPrevious() {
-        // The four recorder positions: dictation hold/toggle, note hold/toggle.
-        let bindings = ["option-space", "option-shift-space", "command-1", "command-2"]
+        // Dictation hold/toggle, note hold/toggle, and re-paste.
+        let bindings = ["option-space", "option-shift-space", "command-1", "command-2", "command-3"]
         for changed in bindings.indices {
             for other in bindings.indices where changed != other {
                 let result = ShortcutValidation.resolve(candidate: bindings[other], previous: bindings[changed],

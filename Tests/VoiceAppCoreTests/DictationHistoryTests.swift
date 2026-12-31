@@ -382,7 +382,7 @@ final class DictationHistoryTests: XCTestCase {
         XCTAssertEqual(history.results.count, 105)
         XCTAssertEqual(history.deleteAllCount, 105)
         history.requestDeleteAll()
-        XCTAssertTrue(history.isDeleteConfirmationPresented, "Delete all must show its alert")
+        XCTAssertTrue(history.isDeleteConfirmationPresented, "Delete all requires confirmation")
         XCTAssertEqual(history.deleteConfirmationTitle, "Delete 105 dictations?")
         history.cancelDeleteAll()
         XCTAssertFalse(history.isDeleteConfirmationPresented)
@@ -537,6 +537,24 @@ final class DictationHistoryTests: XCTestCase {
         await history.pendingSave?.value
         let writes = await repository.writes
         XCTAssertEqual(writes.map(\.finalText), ["accepted"])
+    }
+
+    func testQuittingWithDeleteAllPendingCancelsOnlyTheUnconfirmedRequest() async throws {
+        let history = DictationHistory(repository: SQLiteHistoryRepository(directory: directory),
+                                       notifications: FakeNotifications(), defaults: defaults)
+        await history.start().value
+        let saved = sample()
+        await history.deliver(saved) { _ in }
+        await history.pendingSave?.value
+        history.requestDeleteAll()
+        XCTAssertTrue(history.isDeleteConfirmationPresented)
+
+        let termination = HistoryTermination(history: history)
+        XCTAssertTrue(termination.requestTermination { _ in XCTFail("No pending writes") })
+        XCTAssertFalse(history.isDeleteConfirmationPresented)
+        XCTAssertNil(history.confirmDeleteAll(), "A stale action must not confirm after quit")
+        await history.pendingSave?.value
+        XCTAssertEqual(try records().map(\.id), [saved.id])
     }
 
     func testTerminationWithEmptyQueueIsImmediate() async {
@@ -831,8 +849,6 @@ final class DictationHistoryTests: XCTestCase {
         history.requestDeleteSelected()
         XCTAssertTrue(history.isDeleteConfirmationPresented)
         history.selection = []
-        // SwiftUI may dismiss the alert binding before invoking its destructive action.
-        history.isDeleteConfirmationPresented = false
         await history.deleteSelected()?.value
         XCTAssertEqual(history.results.count, 1)
     }

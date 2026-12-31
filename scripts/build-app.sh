@@ -14,7 +14,6 @@
 set -euo pipefail
 
 APP_NAME="VoiceApp"
-BUNDLE_ID="com.local.voiceapp"
 LOCAL_IDENTITY="VoiceApp Local Signing"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     # A stable certificate keeps macOS privacy grants (Accessibility) valid across rebuilds;
@@ -49,7 +48,7 @@ echo "==> Building (release, arm64)"
 # SwiftPM's executable accessor searches the app root, but signed macOS apps keep
 # resource bundles in Contents/Resources. Compile adjusted copies through an overlay.
 OVERLAY="$ROOT/.build/resource-accessors/overlay.json"
-BUILD_ARGS=(-c release --arch arm64 -Xswiftc -vfsoverlay -Xswiftc "$OVERLAY")
+BUILD_ARGS=(-c release --arch arm64 --product "$APP_NAME" -Xswiftc -vfsoverlay -Xswiftc "$OVERLAY")
 # Planning does not read the overlay; use the same flags throughout to keep one cached plan.
 swift build "${BUILD_ARGS[@]}" --print-manifest-job-graph >/dev/null
 BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
@@ -80,6 +79,7 @@ rm -rf "$(dirname "$ICONSET")"
 
 # Resource accessors now resolve these bundles through Bundle.main.resourceURL.
 for bundle in "$BIN_DIR"/*.bundle; do
+    [[ "$bundle" == *_VoiceAppCoreTests.bundle ]] && continue
     echo "    resource bundle: $(basename "$bundle")"
     ditto "$bundle" "$APP/Contents/Resources/$(basename "$bundle")"
 done
@@ -95,22 +95,7 @@ done
 shopt -u nullglob
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/$APP_NAME"
 
-echo "==> Signing (identity: $SIGN_IDENTITY)"
-# Sign nested code inside-out instead of --deep, which would stamp the app's identifier onto
-# Sparkle's helpers. Sparkle's updater requires every update to carry the same signature.
-SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-if [[ -d "$SPARKLE" ]]; then
-    for nested in \
-        "$SPARKLE/Versions/B/XPCServices/Installer.xpc" \
-        "$SPARKLE/Versions/B/XPCServices/Downloader.xpc" \
-        "$SPARKLE/Versions/B/Autoupdate" \
-        "$SPARKLE/Versions/B/Updater.app" \
-        "$SPARKLE"; do
-        codesign --force --sign "$SIGN_IDENTITY" --preserve-metadata=entitlements "$nested"
-    done
-fi
-codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP"
-codesign --verify --deep --strict "$APP"
+scripts/sign-app.sh "$APP" "$SIGN_IDENTITY"
 
 trap - EXIT
 echo "==> Built $APP"

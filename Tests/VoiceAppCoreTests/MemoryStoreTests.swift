@@ -61,6 +61,47 @@ final class MemoryStoreTests: XCTestCase {
         }
     }
 
+    func testSearchFoldsCroatianAndGermanLettersAcrossMigrationWithoutChangingText() throws {
+        try store.close()
+        store = nil
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "main-c9319dd-store",
+                                                     withExtension: "sqlite", subdirectory: "Fixtures"))
+        let path = directory.appending(path: "store.sqlite")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.copyItem(at: fixture, to: path)
+        let old = try DatabaseQueue(path: path.path)
+        let id = UUID()
+        let noteID = UUID()
+        try old.write { db in
+            try db.execute(sql: """
+                INSERT INTO records (id, deviceID, kind, createdAt, rawText, finalText)
+                VALUES (?, ?, 'dictation', 100, 'Đak čeka', 'Straße'),
+                       (?, ?, 'note', 101, 'draft', 'draft')
+                """, arguments: [id.uuidString, UUID().uuidString, noteID.uuidString, UUID().uuidString])
+            try db.execute(sql: "UPDATE noteState SET text = 'Đak u Straße' WHERE recordID = ?",
+                           arguments: [noteID.uuidString])
+        }
+        try old.close()
+        store = try MemoryStore(directory: directory)
+        for query in ["dak", "ĐAK", "strasse", "STRAẞE", "dak straß"] {
+            XCTAssertEqual(try store.search(query, kind: .dictation).map(\.id), [id], query)
+            XCTAssertEqual(try store.notes(query: query).map(\.id), [noteID], query)
+        }
+        XCTAssertEqual(try store.fetch(id: id)?.finalText, "Straße")
+        XCTAssertEqual(try store.note(id: noteID)?.text, "Đak u Straße")
+        try store.editNote(id: noteID, text: "Maße")
+        let fresh = try store.append(rawText: "đurđica")
+        try reopen()
+        try reopen()
+        XCTAssertTrue(try store.notes(query: "strasse").isEmpty)
+        XCTAssertEqual(try store.notes(query: "masse").map(\.id), [noteID])
+        XCTAssertEqual(try store.search("durd").map(\.id), [fresh.id])
+        try store.delete(ids: [id, noteID, fresh.id])
+        XCTAssertTrue(try store.notes(query: "masse").isEmpty)
+        XCTAssertTrue(try store.search("durd").isEmpty)
+        XCTAssertTrue(try store.search("strasse").isEmpty)
+    }
+
     func testSearchFindsRawAndFinalTextWithUnicodeWords() throws {
         let record = try store.append(rawText: "original café", finalText: "revised 東京")
         XCTAssertEqual(try store.search("original"), [record])
