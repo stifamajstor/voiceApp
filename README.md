@@ -49,7 +49,7 @@ These scripts do not notarize the app. A locally signed DMG shared with another 
 ## First use
 
 1. Click VoiceApp's menu bar icon and open **Settings…**.
-2. Download a model. The default selection is **Whisper Large v3 Turbo**; smaller models are also available.
+2. Open **Speech models** and download a model. The default selection is **Whisper Large v3 Turbo**; smaller models are also available.
 3. Click **Use** for the model you want, if it is not already selected. Wait for **Active** in Settings and **Ready to dictate** in the menu.
 4. Grant **Microphone** and **Accessibility** in the Permissions section. Accessibility enables automatic paste and modifier-only shortcuts.
 5. Focus a text field in another app, hold **right Option (⌥)**, speak, then release. VoiceApp captures the target app after transcription and sends **⌘V** only if that app is still frontmost when pasting.
@@ -85,7 +85,7 @@ Recordings shorter than **0.3 seconds** are discarded. Recording stops automatic
 
 ## Speech cleanup and recording indicator
 
-In **Settings → Speech cleanup**, choose **Remove fillers and stutters** independently for push-to-talk and toggle. Both start off. Cleanup runs locally after the dictionary and before optional cloud correction. It removes common hesitations and accidental repetitions. For example, “Ah, I still see um those those words” becomes “I still see those words”. It keeps quoted speech and emphasis such as “very, very”. It leaves notes alone. Cloud correction can use the current sentence to resolve a likely mishearing such as “open Finder on my make”. Both features can make mistakes.
+In **Settings → Dictation → Speech cleanup**, switch cleanup on independently for push-to-talk and toggle. Both start off. Cleanup runs locally after the dictionary and before optional cloud correction. It removes common hesitations and accidental repetitions. For example, “Ah, I still see um those those words” becomes “I still see those words”. It keeps quoted speech and emphasis such as “very, very”. It leaves notes alone. Cloud correction can use the current sentence to resolve a likely mishearing such as “open Finder on my make”. Both features can make mistakes.
 
 The **Recording indicator** shows a small waveform that responds to the microphone and lets clicks pass through. It disappears when recording stops. Transcription, correction, and paste continue without a result popup. Move the waveform or turn it off in Settings. If history is enabled, use **History** → **Copy original** to recover the raw transcript.
 
@@ -99,7 +99,7 @@ This path bypasses cloud correction, learning and history. The draft stays in me
 
 ## Learn from corrections
 
-**Settings → Learn from corrections** starts off with no approved apps. Turn it on and approve individual app bundle IDs. After an automatic dictation paste the countdown lets you stop observation. VoiceApp can check the verified pasted span for up to ten seconds. Cloud exclusions also block observation. Use **Review** to inspect both terms, then save or dismiss. Only saving changes your dictionary. When the editor lacks reliable range tracking, use **Correct a dictionary term…** in the menu. [Read about observation and privacy](docs/correction-learning.md).
+**Settings → Learning** starts off with no approved apps. Turn it on and choose individual running apps or enter their bundle IDs. After an automatic dictation paste the countdown lets you stop observation. VoiceApp can check the verified pasted span for up to ten seconds. Cloud exclusions also block observation. Use **Review** to inspect both terms, then save or dismiss. Only saving changes your dictionary. When the editor lacks reliable range tracking, use **Correct a dictionary term…** in the menu. [Read about observation and privacy](docs/correction-learning.md).
 
 ## Models and languages
 
@@ -144,7 +144,7 @@ Without Accessibility, the transcript stays on the clipboard and the menu report
 
 ## Dictation history
 
-**Save dictation history** is on by default in **Settings → Behavior**. Completed transcriptions,
+**Save dictation history** is on by default in **Settings → Dictation**. Completed transcriptions,
 including clipboard-only fallback, are stored locally in
 `~/Library/Application Support/VoiceApp/store/store.sqlite`. Records include the raw and final text,
 date, target app, selected model, and recording duration. Recording audio is not retained.
@@ -172,9 +172,9 @@ hides the menu's current list for this launch; it does not delete stored history
 A dictation delivered while history is on is saved even if you turn it off while paste or storage is
 waiting. Turning history off stops saving dictations delivered from then on and stops loading saved
 records into the menu; existing records stay available in History. The menu explains the current saving
-setting and points to Settings → Behavior. An unavailable store or a failed latest save is disclosed as
+setting and points to Settings → Dictation. An unavailable store or a failed latest save is disclosed as
 not saving; a successful save restores the saved disclosure.
-If the store cannot open or a save fails, Settings → Behavior shows recovery advice,
+If the store cannot open or a save fails, Settings → Dictation shows recovery advice,
 and dictation and paste continue. Recent transcripts remain available in memory for this launch.
 
 ## Custom dictionary
@@ -257,7 +257,7 @@ holds the ordered store queue until answered; dictation paste remains independen
 
 ## Cloud correction
 
-Enable **Correct dictations with a cloud model** in **Settings → Correction** to pass each
+Enable **Correct dictations with a cloud model** in **Settings → Cloud correction** to pass each
 dictionary-corrected dictation once through your own **Anthropic** (`claude-haiku-5-5` default,
 Messages API with thinking disabled and low effort) or **OpenAI** (`gpt-6-luna` default,
 Responses API with `reasoning.effort: "none"` and `store: false`) model before pasting.
@@ -277,7 +277,7 @@ Responses API with `reasoning.effort: "none"` and `store: false`) model before p
 - **Text is copied but not pasted:** enable VoiceApp under **System Settings → Privacy & Security → Accessibility**, then try again. Keep the intended text field focused until correction and paste finish; switching apps leaves the text on the clipboard.
 - **Paste or modifier shortcuts stop working after a rebuild:** remove VoiceApp from Accessibility and add the current `.app` again. Ad-hoc signatures can invalidate the existing grant. A stable signing identity helps preserve it across builds.
 - **Shortcut conflicts with another app:** rebind it in Settings. A modifier-only trigger is canceled if you type another key while holding it.
-- **Disable start/stop sounds:** turn off **Play start/stop sounds** in Settings → Behavior.
+- **Disable start/stop sounds:** turn off **Play sounds when recording starts and stops** in Settings → Dictation.
 
 To create a local signing identity, open **Keychain Access → Certificate Assistant → Create a Certificate**, name it **VoiceApp Local Signing**, and choose **Code Signing** as its certificate type.
 

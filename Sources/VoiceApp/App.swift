@@ -17,6 +17,7 @@ struct VoiceApp: App {
     @StateObject private var correctionReview: CorrectionLearningWindowController
     @StateObject private var termination: HistoryTermination
     @StateObject private var updater = Updater()
+    @State private var settingsPage: SettingsPage = .dictation
 
     init() {
         ModifierKey.registerDefaults()
@@ -64,7 +65,7 @@ struct VoiceApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(openHistory: historyWindow.show, openNotes: notesWindow.show,
+            MenuBarView(settingsPage: $settingsPage, openHistory: historyWindow.show, openNotes: notesWindow.show,
                         openCorrectionReview: correctionReview.showReview, quit: appDelegate.requestMenuQuit)
                 .environmentObject(modelManager)
                 .environmentObject(dictation)
@@ -78,7 +79,7 @@ struct VoiceApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(openCorrectionReview: correctionReview.showReview)
+            SettingsView(openCorrectionReview: correctionReview.showReview, page: $settingsPage)
                 .environmentObject(history)
                 .environmentObject(dictionary)
                 .environmentObject(cloudCorrection)
@@ -117,14 +118,11 @@ struct MenuBarIcon: View {
         }
     }
 
-    /// NSColor equivalent of Theme.neon (#39FF64).
-    private static let neonGreen = NSColor(srgbRed: 0.224, green: 1.0, blue: 0.392, alpha: 1)
-
     /// Menu bar labels are rendered as templates (monochrome), so active colored glyphs
     /// need non-template images with palette symbol configurations.
     private static func coloredImage(systemSymbolName: String, accessibilityDescription: String?) -> NSImage {
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [neonGreen]))
+            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(Theme.neon)]))
         let image = NSImage(systemSymbolName: systemSymbolName, accessibilityDescription: accessibilityDescription)?
             .withSymbolConfiguration(config) ?? NSImage()
         image.isTemplate = false

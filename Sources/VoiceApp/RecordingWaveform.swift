@@ -80,8 +80,8 @@ struct RecordingWaveform: View {
             undertone.addLine(to: CGPoint(x: x, y: center + height * counter))
         }
 
-        let mint = Color(red: 0.42, green: 1, blue: 0.8)
-        let ice = Color(red: 0.47, green: 0.89, blue: 1)
+        let mint = Theme.neon
+        let ice = Theme.ice
         let light = GraphicsContext.Shading.linearGradient(
             Gradient(colors: [mint.opacity(0.15), mint, Color(red: 0.78, green: 1, blue: 0.96), ice, ice.opacity(0.15)]),
             startPoint: CGPoint(x: inset, y: center), endPoint: CGPoint(x: inset + width, y: center)

@@ -5,6 +5,7 @@ import VoiceAppCore
 
 struct CorrectionLearningSection: View {
     @EnvironmentObject private var learning: CorrectionLearning
+    @EnvironmentObject private var cloud: CloudCorrectionService
     @State private var bundleID = ""
     let openReview: () -> Void
 
@@ -12,26 +13,56 @@ struct CorrectionLearningSection: View {
         Section {
             Toggle("Suggest dictionary fixes after paste", isOn: $learning.isEnabled)
                 .toggleStyle(.switch)
-            Text("Off by default. In approved apps, VoiceApp can observe only its verified pasted text for up to 10 seconds. Secure or unsupported fields use manual correction.")
-                .font(.caption).foregroundStyle(Theme.textSecondary)
+            Text("For up to 10 seconds after a paste, VoiceApp can check edits to just the text it inserted. Only approved apps qualify. Nothing enters your dictionary until you confirm it.")
+                .font(.callout).foregroundStyle(Theme.textSecondary)
             HStack {
-                TextField("App bundle ID to approve", text: $bundleID)
-                Button("Approve app") {
-                    learning.approveApp(bundleID)
-                    bundleID = ""
-                }.disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Text("Approved apps")
+                Spacer()
+                Menu("Approve app…") {
+                    let apps = RunningAppOption.available()
+                    if apps.isEmpty { Text("No other running apps") }
+                    ForEach(apps) { app in
+                        let excluded = cloud.isAppExcluded(bundleID: app.bundleID)
+                        let label = excluded ? "\(app.name) (excluded)" : "\(app.name) (\(app.bundleID))"
+                        Button(label) {
+                            learning.approveApp(app.bundleID)
+                        }
+                        .disabled(excluded || learning.approvedApps.contains(app.bundleID.lowercased()))
+                    }
+                }
+                .fixedSize()
+            }
+            DisclosureGroup("Enter a bundle ID manually") {
+                HStack {
+                    TextField("Bundle ID", text: $bundleID, prompt: Text("com.apple.TextEdit"))
+                        .textFieldStyle(.roundedBorder)
+                    Button("Approve") {
+                        learning.approveApp(bundleID)
+                        bundleID = ""
+                    }
+                    .buttonStyle(NeonButtonStyle())
+                    .disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             ForEach(learning.approvedApps, id: \.self) { app in
                 HStack {
-                    Text(app)
+                    VStack(alignment: .leading) {
+                        if let name = RunningAppOption.appName(for: app) { Text(name) }
+                        Text(app).font(.caption).foregroundStyle(Theme.textSecondary)
+                        if cloud.isAppExcluded(bundleID: app) {
+                            Text("Blocked by Cloud correction exclusions").font(.caption).foregroundStyle(Theme.warning)
+                        }
+                    }
                     Spacer()
-                    Button("Remove") { learning.removeApp(app) }
+                    Button("Remove", role: .destructive) { learning.removeApp(app) }
+                        .buttonStyle(NeonButtonStyle())
                 }
             }
             if learning.approvedApps.isEmpty {
-                Text("No apps approved.").foregroundStyle(Theme.textSecondary)
+                Text("Choose an app to allow suggestions there.").foregroundStyle(Theme.textSecondary)
             }
-            Button("Review dictionary correction…", action: openReview)
+            Button(learning.suggestion == nil ? "Correct a term manually…" : "Review suggested correction…", action: openReview)
+                .buttonStyle(NeonButtonStyle())
         } header: {
             SectionTitle("Learn from corrections")
         } footer: {

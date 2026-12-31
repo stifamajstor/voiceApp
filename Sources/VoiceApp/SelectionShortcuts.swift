@@ -48,7 +48,8 @@ struct SelectionPreviewSettings: View {
             }
         } header: { SectionTitle("Selection + voice") }
         footer: {
-            Text("Shortcuts start unbound. Select text and use Selection + voice, then press again to review. Focus another field, choose the destination and explicitly paste. Normal dictation never reads selections.")
+            Text("Set the first shortcut to start. Select text and press it once to speak, then again to preview. Focus a different field, choose it and click Paste preview. The other shortcuts are optional.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
         }
     }
 }

@@ -81,6 +81,6 @@ struct DictationHUDSettings: View {
                 ForEach(HUDPosition.allCases) { Text($0.title).tag($0.rawValue) }
             }.disabled(!enabled)
         } header: { SectionTitle("Recording indicator") }
-        footer: { Text("The waveform disappears when you stop recording. Your transcript stays off screen.") }
+        footer: { Text("The waveform disappears when recording stops. No transcript pops up.").font(.caption).foregroundStyle(Theme.textSecondary) }
     }
 }

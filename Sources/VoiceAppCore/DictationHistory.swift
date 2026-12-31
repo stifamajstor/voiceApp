@@ -86,8 +86,8 @@ public final class DictationHistory: ObservableObject {
             return "Dictation history is not being saved. Dictation still works. The cause is in the log."
         }
         return saveEnabled
-            ? "Dictations are saved on this Mac. Turn off in Settings → Behavior."
-            : "New dictations are not saved. Turn on in Settings → Behavior."
+            ? "Dictations are saved on this Mac. Turn off in Settings → Dictation."
+            : "New dictations are not saved. Turn on in Settings → Dictation."
     }
 
     public var deleteConfirmationTitle: String {

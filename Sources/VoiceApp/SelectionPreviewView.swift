@@ -27,13 +27,17 @@ struct SelectionPreviewView: View {
                 Label("Transcribing your instruction locally…", systemImage: "waveform")
                 sourcePreview(source)
             case .preview(let draft, let destination):
-                Text("Reviewed prompt").font(.subheadline.weight(.semibold))
+                Text("Prompt preview").font(.subheadline.weight(.semibold))
                 ScrollView {
                     Text(draft.prompt).font(.system(size: 12, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
                 .background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 10))
+                if destination == nil {
+                    Text("Place the cursor in a different field, then choose it as the destination.")
+                        .font(.callout).foregroundStyle(Theme.textSecondary)
+                }
                 if let destination {
                     Label("Destination: \(destination.field.appName)", systemImage: "cursorarrow.click")
                         .font(.caption).foregroundStyle(Theme.neon)
