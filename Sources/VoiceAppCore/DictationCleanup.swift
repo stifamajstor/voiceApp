@@ -99,9 +99,19 @@ public enum DictationCleanup {
             if previousCount == editCount { break }
         }
 
-        let restart = try! NSRegularExpression(pattern: #"(?i)(?:^|(?<=[.!?] ))((?:I need|I want|Can you|Could you)(?: to)?) *(?:—|--|\.\.\.) *\1\b"#)
+        let leadIn = #"(?i)(?:^|(?<=[.!?] ))((?:I need|I want|Can you|Could you)(?: to)?)"#
+        let restart = try! NSRegularExpression(pattern: leadIn + #" *(?:—|--|\.\.\.) *\1\b"#)
         let restarts = restart.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
         remove(restarts.map { NSRange(location: $0.range.location, length: $0.range.length - $0.range(at: 1).length) })
+
+        // A comma can mark emphasis. Require another word and keep the first lead-in's capitalization.
+        let commaRestart = try! NSRegularExpression(pattern: leadIn + #"(, +\1)(?= +\p{L})"#)
+        let commaRestarts = commaRestart.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
+        let excluded = protected + literals
+        remove(commaRestarts.compactMap { match in
+            guard !excluded.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { return nil }
+            return match.range(at: 2)
+        })
 
         guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, editCount < 64 else { return unchanged }
         return DictationCleanupResult(text: result, protectedRanges: protected.compactMap { Range($0, in: result) })
