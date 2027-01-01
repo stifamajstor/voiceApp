@@ -5,6 +5,16 @@ import XCTest
 
 @MainActor
 final class SelectionPreviewTests: XCTestCase {
+    func testShortRecordingStopsOnceAndKeepsSelectionForRetry() async {
+        let fixture = PreviewFixture()
+        fixture.sampleCount = 100
+        let controller = fixture.makeController()
+        controller.toggleRecording()
+        controller.toggleRecording()
+        XCTAssertEqual(fixture.recordingsStopped, 1)
+        XCTAssertNil(controller.transcriptionTask)
+    }
+
     func testPendingPreviewSurvivesShortcutAndCannotPasteDuringOtherDelivery() async {
         let fixture = PreviewFixture()
         let controller = fixture.makeController()
@@ -217,6 +227,8 @@ private final class PreviewFixture {
     var selectionReads = 0
     var recordingsStarted = 0
     var recordingsStopped = 0
+    var sampleCount = 8_000
+    var transcript = "  Explain this code\n"
     var pasteCalls = 0
     var pasted: [String] = []
     var suspendPaste = false
@@ -240,10 +252,13 @@ private final class PreviewFixture {
                                      validate: { self.destinationCurrent })
             },
             startRecording: { self.recordingsStarted += 1 },
-            stopRecording: { self.recordingsStopped += 1; return [Float](repeating: 0.1, count: 8_000) },
+            stopRecording: {
+                self.recordingsStopped += 1
+                return [Float](repeating: 0.1, count: self.sampleCount)
+            },
             transcribe: { _ in
                 if self.suspendTranscription { return await withCheckedContinuation { self.transcriptionGate = $0 } }
-                return "  Explain this code\n"
+                return self.transcript
             },
             paste: { prompt, destination in
                 self.pasteCalls += 1
