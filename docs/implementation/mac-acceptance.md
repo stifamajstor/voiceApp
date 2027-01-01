@@ -8,7 +8,7 @@ Use a blank document and made-up text. Put settings back when you finish.
 | --- | --- |
 | [#5 · Correction suggestions](#5-correction-suggestions) | Now |
 | [#3 · Voice notes](#3-voice-notes) | Now |
-| [#20 · Selection + voice](#20-selection--voice) | After the webpage and recording fixes |
+| [#20 · Selection + voice](#20-selection--voice) | After [#55](https://github.com/stifamajstor/voiceApp/pull/55) ships |
 | [#50 · Reminder recovery](#50-reminder-recovery) | Developer check only |
 
 ## 5. Correction suggestions
@@ -106,7 +106,9 @@ If notifications are disabled or Focus hides banners, skip B and say so.
 
 **Pass** — The preview shows your instruction and the two lines separately. The original stays unchanged.
 
-**If you see an error, stop.** “No readable selection” means the app couldn’t read the highlighted text. “No spoken instruction” means it couldn’t turn the audio into words. Tell us which one you saw and in which app.
+**No readable selection?** Stop and note the app or browser name.
+
+**No spoken instruction?** Click **Retry with selection**. Say “Explain this code” when you see **Listening**. Press the shortcut once to finish. The same two lines should still be there.
 
 <details>
 <summary>B. Paste the preview</summary>
@@ -200,4 +202,16 @@ fi
 
 </details>
 
-[Number formatting](https://github.com/stifamajstor/voiceApp/issues/53) is a separate follow-up. The remaining [Now issues](https://github.com/stifamajstor/voiceApp/milestone/2) cover vocabulary, contextual correction and speed. No extra manual checks are needed for those here.
+<details>
+<summary>Later · Quick examples for other Now issues</summary>
+
+Save these for a build that includes the relevant change. The developer runs the benchmarks.
+
+| Issue | Try once | Look for |
+| --- | --- | --- |
+| [#53 · Numbers](https://github.com/stifamajstor/voiceApp/issues/53) | Say “Send version three point five.” | “Send version 3.5.” |
+| [#2 · Vocabulary](https://github.com/stifamajstor/voiceApp/issues/2) | Dictate a technical name you use every day. | The name is right. Nearby words stay intact. |
+| [#6 · Context](https://github.com/stifamajstor/voiceApp/issues/6) | If you already use cloud correction, say “I think maybe we should not restart the Mac.” | “Mac”, “maybe” and “not” all survive. |
+| [#11 · Speed](https://github.com/stifamajstor/voiceApp/issues/11) | Dictate “Please send the final report.” Release the key after “report”. | The last word arrives with the rest. Mention any noticeable delay. |
+
+</details>
