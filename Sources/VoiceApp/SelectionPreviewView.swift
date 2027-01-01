@@ -17,10 +17,22 @@ struct SelectionPreviewView: View {
                 Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
                 Text("Nothing has been copied or changed. You can cancel or record a voice-only prompt.")
                     .font(.callout).foregroundStyle(Theme.textSecondary)
-                Button("Continue with voice only", action: controller.continueWithVoiceOnly)
-                    .buttonStyle(NeonButtonStyle())
+                voiceOnlyButton
+            case .retry(let source, let reason):
+                Label(reason == .tooShort ? "Recording was too short." : "No spoken instruction was detected.",
+                      systemImage: "mic.slash").foregroundStyle(Theme.warning)
+                Text("Click Retry and wait for “Listening” before you speak. Press the shortcut when you’re done.")
+                    .font(.callout).foregroundStyle(Theme.textSecondary)
+                sourcePreview(source)
+                HStack {
+                    Button(source == nil ? "Retry recording" : "Retry with selection", action: controller.retryRecording)
+                        .buttonStyle(NeonButtonStyle(prominent: true))
+                    if source != nil { voiceOnlyButton }
+                }
             case .recording(let source):
                 Label("Listening to your instruction", systemImage: "mic.fill").foregroundStyle(Theme.neon)
+                Text("Speak now, then press the shortcut again or click Finish recording.")
+                    .font(.callout).foregroundStyle(Theme.textSecondary)
                 sourcePreview(source)
                 Button("Finish recording", action: controller.finishRecording).buttonStyle(NeonButtonStyle(prominent: true))
             case .transcribing(let source):
@@ -66,6 +78,11 @@ struct SelectionPreviewView: View {
         .background(RoundedRectangle(cornerRadius: 18).fill(Theme.background.opacity(0.98)))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.neon.opacity(0.22)))
         .foregroundStyle(Theme.textPrimary).preferredColorScheme(.dark)
+    }
+
+    private var voiceOnlyButton: some View {
+        Button("Continue with voice only", action: controller.continueWithVoiceOnly)
+            .buttonStyle(NeonButtonStyle())
     }
 
     @ViewBuilder
