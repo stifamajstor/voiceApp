@@ -73,6 +73,7 @@ final class SelectionDestination {
 @MainActor
 enum SelectionAccessibility {
     private static let editorRoles = [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole]
+    private static let webArea = "AXWebArea"
 
     @MainActor
     struct Access {
@@ -90,6 +91,12 @@ enum SelectionAccessibility {
             default: throw SelectionAccessError.unavailable
             }
         }
+        var parameter: (AXUIElement, String, CFTypeRef) -> CFTypeRef? = { element, name, range in
+            var value: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, range, &value) == .success
+            else { return nil }
+            return value
+        }
     }
 
     /// The only selected-text read in the app. Called exclusively by the selection shortcut.
@@ -98,10 +105,31 @@ enum SelectionAccessibility {
     }
 
     static func captureSelection(using access: Access) throws -> SelectionSource {
-        let source = try focusedField(using: access)
-        guard let text = try access.attribute(source.element, kAXSelectedTextAttribute) as? String else {
+        let source = try focusedSource(using: access)
+        func checkFocus() throws {
+            let current = try focusedSource(using: access)
+            guard current.field == source.field, current.role == source.role else {
+                throw SelectionAccessError.unavailable
+            }
+        }
+
+        let element = source.element
+        let text: String
+        if let selected = try access.attribute(element, kAXSelectedTextAttribute) {
+            guard let string = selected as? String else { throw SelectionAccessError.unavailable }
+            text = string
+        } else if source.role == webArea,
+                  let range = try access.attribute(element, kAXSelectedTextMarkerRangeAttribute),
+                  CFGetTypeID(range) == AXTextMarkerRangeGetTypeID() {
+            try checkFocus()
+            guard let string = access.parameter(element, kAXStringForTextMarkerRangeParameterizedAttribute, range) as? String,
+                  let current = try access.attribute(element, kAXSelectedTextMarkerRangeAttribute),
+                  CFEqual(current, range) else { throw SelectionAccessError.unavailable }
+            text = string
+        } else {
             throw SelectionAccessError.unavailable
         }
+        try checkFocus()
         guard !text.isEmpty else { throw SelectionAccessError.noSelection }
         guard text.utf16.count <= 64_000 else { throw SelectionAccessError.tooLarge }
         return SelectionSource(text: text, field: source.field)
@@ -124,14 +152,24 @@ enum SelectionAccessibility {
     }
 
     private static func focusedField() throws -> (SelectionField, AXUIElement, AXUIElement) {
-        let focus = try focusedField(using: Access())
+        let focus = try focusedElement(using: Access())
+        guard editorRoles.contains(focus.role) else { throw SelectionAccessError.unavailable }
+        guard !FocusPrivacy.isSecure(focus.element) else { throw SelectionAccessError.secureInput }
         return (focus.field, focus.element, focus.application)
     }
 
-    private static func focusedField(using access: Access) throws -> Focus {
+    private static func focusedSource(using access: Access) throws -> Focus {
         let focus = try focusedElement(using: access)
-        guard editorRoles.contains(focus.role) else { throw SelectionAccessError.unavailable }
-        guard !FocusPrivacy.isSecure(focus.element) else { throw SelectionAccessError.secureInput }
+        guard editorRoles.contains(focus.role) || focus.role == webArea else {
+            throw SelectionAccessError.unavailable
+        }
+        if let subrole = try access.attribute(focus.element, kAXSubroleAttribute) {
+            guard let name = subrole as? String, name != kAXSecureTextFieldSubrole else {
+                throw SelectionAccessError.secureInput
+            }
+        } else if focus.role != kAXTextAreaRole && focus.role != webArea {
+            throw SelectionAccessError.secureInput
+        }
         return focus
     }
 
