@@ -1,50 +1,167 @@
-# Seven checks for VoiceApp on macOS
+# Try VoiceApp on your Mac
 
-Use two blank documents in different editors and synthetic text. Record the VoiceApp build, macOS version, editor, input device and the first unexpected result. Note your settings so you can restore them. Use a disposable macOS account for permission changes and notification tests.
+**Start with [#5](#5-correction-suggestions).** Try one step at a time. Stop if anything unexpected happens. A reply like “#5A — no countdown in TextEdit” is enough.
 
-In **Settings → Dictation**, turn off **Keep transcript on clipboard after pasting** and turn on **Save dictation history**. Copy `clipboard-check` before each paste test. Paste into a scratch document afterward to check restoration. Use **Settings → Shortcuts** to assign distinct keys. Keep cloud correction off for the local tests.
+Use a blank document and made-up text. Put settings back when you finish.
 
-## [#14](https://github.com/stifamajstor/voiceApp/issues/14) Speech cleanup
+| Test | When to try it |
+| --- | --- |
+| [#5 · Correction suggestions](#5-correction-suggestions) | Now |
+| [#3 · Voice notes](#3-voice-notes) | Now |
+| [#20 · Selection + voice](#20-selection--voice) | After the webpage and recording fixes |
+| [#50 · Reminder recovery](#50-reminder-recovery) | Developer check only |
 
-1. In **Settings → Dictation → Speech cleanup**, enable **Push to talk** and leave **Toggle to talk** off. Say “Um, I need need help with those those reports” with both shortcuts. Check the original recognition in **History → Copy original**. The first should remove the filler and stutters. The second should keep the recognized wording.
-2. On a build with the comma fix, try “I need, I need to check my notes” and “I want to, I want to start again.” Expect each lead-in once. Repeat quietly and with background noise. If the original already omitted a restart, that attempt cannot establish whether cleanup removed it.
-3. Check “very, very important”, “I think maybe we should not send version 3.5”, a quoted “um” and a number correction. Preserve emphasis, negation, quotes and numbers. Edit the destination before copying the original. It must remain untouched.
+## 5. Correction suggestions
 
-## [#39](https://github.com/stifamajstor/voiceApp/issues/39) Dictionary edits
+**Set up once.** Open TextEdit. In VoiceApp → **Settings → Learning**, turn on **Suggest dictionary fixes after paste**. Approve only TextEdit. If it’s blocked by a cloud exclusion, leave the exclusion in place and skip this test.
 
-1. Dictate “Please open Blue Lantern.” In **Settings → Dictionary**, add `  BlueLantern  ` with alias `  blue lantern  ` and a blank alias. Check that the spaces and blank entry disappear. Dictate again and expect “BlueLantern”.
-2. Edit the same term to `BlueLanternQA`. Dictate again, quit and reopen VoiceApp, then repeat. Expect the new spelling both times. Delete only the test entry. Confirm the original spelling returns.
+### A. Does VoiceApp ask first?
 
-## [#16](https://github.com/stifamajstor/voiceApp/issues/16) Cancel, re-paste and microphone
+1. Dictate “Please check Lantern today” into TextEdit.
+2. Within 10 seconds, change just **Lantern** to **Lanturn**. Wait a second.
+3. Click **Review…**, then **Dismiss**.
 
-1. Press Escape during hold, toggle and note recordings. Release any held key. Expect no paste, note or history entry. Verify the next recording works, idle Escape still reaches the editor and conflicting shortcuts are rejected.
-2. Dictate once, then use **Re-paste last dictation** in the other editor. Expect one copy and no new history entry. Switch fields during the command and check for a stray paste. A note or deleted dictation must never be re-pasted.
-3. In **Settings → Dictation → Microphone**, try **System default**, then choose a removable microphone. Relaunch and unplug it. Expect an unavailable warning and no silent switch. Reconnect and record successfully.
+**Pass** — VoiceApp offers the change once. Nothing is added to the dictionary.
 
-## [#20](https://github.com/stifamajstor/voiceApp/issues/20) Selection and voice
+No countdown? Stop here and report the editor name. Some editors don’t expose the pasted text.
 
-1. Select two indented lines with quotes. Press **Selection + voice — toggle**, say “Explain this”, then press it again. The preview should preserve both lines exactly, separate from the instruction. Check the source and clipboard before pasting.
-2. Focus an empty field in the second app, click **Choose focused destination**, then **Paste preview**. Expect exactly one insertion even if pressed twice. Verify clipboard restoration and no History entry.
-3. Repeat with Cancel, the original field, a field switch after choosing, no selection and denied Accessibility. Expect no accidental paste or reuse of old text. Voice-only mode should require an explicit choice.
+<details>
+<summary>B. Does saving work?</summary>
 
-## [#5](https://github.com/stifamajstor/voiceApp/issues/5) Correction suggestions
 
-1. Verify observation starts off in a fresh profile. In **Settings → Learning**, enable **Suggest dictionary fixes after paste** and approve only a test editor. Cloud correction exclusions also block observation.
-2. Between scratch markers `LEFT` and `RIGHT`, dictate “Please check Lantern today.” Within ten seconds change only “Lantern” to “Lanturn” and pause for a second. Choose **Review…**, then **Dismiss**. Confirm the dictionary is unchanged. Repeat and choose **Save dictionary correction**. The next matching dictation should use “Lanturn”.
-3. Repeat with undo, a focus change, timeout and an unapproved app. No suggestion should persist. With Accessibility revoked, secure input or unsupported text markers, observation must stop or stay off. Never use real credentials. Check **Correct a term manually…** as the fallback. Remove the test entry and restore approval and observation settings.
-4. An editor with no countdown may lack marker support. Record the editor and mark automatic suggestion delivery unverified. Only the instrumented range tests can establish which text the adapter requested.
+1. Repeat A. This time click **Save dictionary correction**.
+2. Dictate the same sentence again.
 
-## [#3](https://github.com/stifamajstor/voiceApp/issues/3) Voice notes and reminders
+**Pass** — You get “Please check Lanturn today.”
 
-1. With history off, use both **Note — push to talk** and **Note — toggle**. Each should create one searchable note showing the originating app, with no paste or clipboard change. Check edit, copy, completion and deletion on test notes.
-2. Allow VoiceApp notifications, turn off Focus for the test and choose **Remind me…** on a new note. Set it a few minutes ahead and relaunch. Record the due time, actual banner time and which note opens on click. Expect one alert. Repeat with a reschedule, removal and completion. No old alert should fire.
-3. With notifications off, schedule a new note and wait until overdue. Turn notifications back on and use **Refresh notifications** if visible. Expect a single catch-up, even after relaunch. Also test sleeping across a due time and switching permission off and back on before a scheduled alert. Test jumping the clock forward only in an isolated VM. Record actual banners separately from scheduled requests.
+</details>
 
-## [#50](https://github.com/stifamajstor/voiceApp/issues/50) Reminder recovery after a failed read
+**Finish** — Remove any test entry and the test approval. Restore your Learning setting.
 
-The automated test uses a temporary database. From the repository root, run `swift test --filter ReminderReviewFindingsTests`. It covers a repeated lock, a queue larger than 60 and edits during recovery. The notification center is simulated.
+<details>
+<summary>Optional · Check when suggestions stop</summary>
 
-For a real alert, use only a disposable macOS account named `voiceappqa` with an empty VoiceApp profile. Never lock a working database. Disable VoiceApp notifications, set test reminders A and B one minute apart, then turn notifications back on without pressing Refresh. Leave Notes open. About five seconds before A, run this in the test account's Terminal. It holds a lock for 18 seconds and writes no rows.
+Try just one variation at a time, before saving the correction.
+
+- Undo the edit immediately → no suggestion.
+- Wait more than 10 seconds before editing → no suggestion.
+- Switch to another app → the countdown stops.
+- Dictate in an unapproved app → no countdown.
+- If the editor can’t be observed, try **Learning → Correct a term manually…** → review appears before saving.
+
+</details>
+
+## 3. Voice notes
+
+**Set up once.** In **Settings → Shortcuts**, choose a key for **Note — toggle**. Open a blank document.
+
+### A. Save a note
+
+1. Press the note shortcut once.
+2. Say “Call the dentist tomorrow.” Press the shortcut again.
+3. Open VoiceApp → **Notes** and search for “dentist”.
+
+**Pass** — One note appears with the source app. Your document stays blank.
+
+<details>
+<summary>B. Get a reminder</summary>
+
+
+1. On the test note, click **Remind me…**. Choose a time a few minutes ahead.
+2. Quit and reopen VoiceApp before that time.
+3. Click the notification when it arrives.
+
+**Pass** — You get one alert. It opens the dentist note.
+
+If notifications are disabled or Focus hides banners, skip B and say so.
+
+</details>
+
+<details>
+<summary>Optional · More note checks</summary>
+
+- Try **Note — push to talk** with dictation history off → a note still saves and the clipboard stays unchanged.
+- Edit the test note → search finds the new wording. **Copy** copies it.
+- Move a reminder to a later time → no alert at the original time.
+- Remove a reminder or mark its note done → no alert.
+- Delete only the test note → it disappears from search.
+
+</details>
+
+## 20. Selection + voice
+
+**Use two apps.** Start in TextEdit. Keep a blank document open in another editor for the paste.
+
+### A. Make a preview
+
+1. Select both lines of this example in TextEdit.
+
+   ```text
+   Example
+       print("Hello")
+   ```
+
+2. Press **Selection + voice — toggle** once. Wait for **Listening**.
+3. Say “Explain this code.” **After you finish speaking**, press the same shortcut once more.
+
+**Pass** — The preview shows your instruction and the two lines separately. The original stays unchanged.
+
+**If you see an error, stop.** “No readable selection” means the app couldn’t read the highlighted text. “No spoken instruction” means it couldn’t turn the audio into words. Tell us which one you saw and in which app.
+
+<details>
+<summary>B. Paste the preview</summary>
+
+
+1. Leave the preview open. Click inside the blank document in the other app.
+2. Click **Choose focused destination** in the preview.
+
+   Nothing should appear in the document yet.
+
+3. Click **Paste preview** once.
+
+**Pass** — The combined prompt appears once. The original two lines are still there in TextEdit.
+
+</details>
+
+<details>
+<summary>C. Cancel safely</summary>
+
+
+1. Make another preview using A.
+2. Click **Cancel**.
+
+**Pass** — Neither document changes. The preview disappears.
+
+</details>
+
+<details>
+<summary>Optional · Test a webpage or a changed destination</summary>
+
+- Repeat A on a public webpage. Select a different sentence on the second attempt → each preview shows only the current selection.
+- Start with no selection → no old text appears. Voice-only recording requires your choice.
+- Choose the original field as the destination → VoiceApp refuses it.
+- Choose a destination, then switch fields → the old destination is no longer valid.
+- Press paste twice → only one copy appears.
+- Copy `clipboard-check` before A with **Keep transcript on clipboard after pasting** off. After B, press ⌘V in a scratch document → you get `clipboard-check`. The selection should also stay out of History.
+
+</details>
+
+## 50. Reminder recovery
+
+**Skip this on your working Mac.** The automated checks use a temporary database. The remaining check needs a separate macOS test account.
+
+<details>
+<summary>Developer checks · Notifications, permissions and recovery</summary>
+
+### [#50](https://github.com/stifamajstor/voiceApp/issues/50) · Retry a failed read
+
+Run `test-queue swift test --filter ReminderReviewFindingsTests` on the shared development Mac. The tests simulate notifications and cover repeated locks, more than 60 reminders and edits during recovery.
+
+For real alerts use a disposable macOS account named `voiceappqa` with an empty VoiceApp profile. Never lock a working database.
+
+1. Disable VoiceApp notifications. Set reminders A and B one minute apart.
+2. Turn notifications back on without pressing Refresh. Leave Notes open.
+3. About five seconds before A, run this in the test account. The lock lasts 18 seconds and writes no rows.
 
 ```sh
 db="$HOME/Library/Application Support/VoiceApp/store/store.sqlite"
@@ -57,4 +174,30 @@ SQL
 fi
 ```
 
-Look for the temporary scheduling error. Without editing, relaunching, waking or refreshing, expect it to clear within a minute of the failed read. A should catch up once and B should alert once. Wake and relaunch afterward to check for duplicates. If the error never appeared, record the run as inconclusive. Keep the due and delivery times with the test note IDs, available in the disposable account via `sqlite3 -readonly "$db" 'SELECT recordID, text FROM noteState;'`.
+4. Look for a scheduling error. If it never appeared, the run is inconclusive.
+5. Without editing, waking, refreshing or relaunching, check that the error clears within a minute. Expect one catch-up for A and one alert for B.
+6. Wake and relaunch afterward. Check for duplicates. Record due and delivery times, macOS and build versions and the test IDs from `sqlite3 -readonly "$db" 'SELECT recordID, text FROM noteState;'`.
+
+### [#3](https://github.com/stifamajstor/voiceApp/issues/3) · Other notification checks
+
+- With notifications off, wait for a new reminder to become overdue. Restore notifications and use **Refresh notifications** if visible → one catch-up, even after relaunch.
+- Sleep across a due time. Separately, toggle notification permission off and back on before delivery. Record actual banners separately from scheduled requests.
+- Check a forward clock jump only in an isolated VM.
+
+### [#5](https://github.com/stifamajstor/voiceApp/issues/5) and [#20](https://github.com/stifamajstor/voiceApp/issues/20) · Privacy
+
+- In a disposable account, check denied or revoked Accessibility access and secure fields with synthetic text only. Expect no observation or automatic selection capture.
+- Put markers around the pasted span. Use instrumented tests to verify the app reads only the confirmed span. Check that observed text and selections stay out of history, logs and network requests.
+
+</details>
+
+<details>
+<summary>Completed · #14 cleanup, #39 dictionary and #16 shortcuts</summary>
+
+- [#14](https://github.com/stifamajstor/voiceApp/issues/14) — Cleanup passed. After [#52](https://github.com/stifamajstor/voiceApp/pull/52) ships, say “I need, I need to check my notes.” Expect “I need to check my notes.” Use **History → Copy original** to see whether the recognizer captured both starts.
+- [#39](https://github.com/stifamajstor/voiceApp/issues/39) — Dictionary edits passed.
+- [#16](https://github.com/stifamajstor/voiceApp/issues/16) — Cancel, re-paste and microphone checks passed.
+
+</details>
+
+[Number formatting](https://github.com/stifamajstor/voiceApp/issues/53) is a separate follow-up. The remaining [Now issues](https://github.com/stifamajstor/voiceApp/milestone/2) cover vocabulary, contextual correction and speed. No extra manual checks are needed for those here.
