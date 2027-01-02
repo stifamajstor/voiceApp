@@ -72,7 +72,19 @@ struct HistoryView: View {
                     }
                     .padding(.vertical, 8)
                     .tag(record.id)
-                    .listRowBackground(Theme.surface)
+                    .listRowBackground(
+                        ZStack(alignment: .leading) {
+                            Theme.surface
+                            if history.selection.contains(record.id) {
+                                Theme.neon.opacity(0.12)
+                                Capsule()
+                                    .fill(Theme.neon)
+                                    .frame(width: 3)
+                                    .padding(.vertical, 6)
+                                    .padding(.leading, 5)
+                            }
+                        }
+                    )
                 }
             }
             .listStyle(.inset)
