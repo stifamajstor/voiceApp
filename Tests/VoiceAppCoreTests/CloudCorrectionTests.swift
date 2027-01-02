@@ -37,6 +37,7 @@ final class CloudCorrectionTests: XCTestCase {
                 let json = try jsonObject(from: request.httpBody)
                 XCTAssertEqual(json["model"] as? String, "claude-haiku-5-5")
                 XCTAssertEqual(json["stream"] as? Bool, false)
+                XCTAssertNil(json["service_tier"])
                 XCTAssertNil(json["temperature"])
                 XCTAssertNil(json["top_p"])
                 XCTAssertNil(json["top_k"])
@@ -120,12 +121,12 @@ final class CloudCorrectionTests: XCTestCase {
         }
 
         let provider = AnthropicCorrectionProvider(transport: transport)
-        let edits = try await provider.correct(
+        let response = try await provider.correct(
             CorrectionPromptContext(text: "I would load it.", dictionaryTerms: ["VoiceApp", "GRDB"], appName: "Mail"),
             modelID: "claude-haiku-5-5",
             apiKey: "sk-ant-secret-123"
         )
-        XCTAssertEqual(edits, [CorrectionEdit(original: "I would load it", replacement: "I would love it")])
+        XCTAssertEqual(response.edits, [CorrectionEdit(original: "I would load it", replacement: "I would love it")])
 
         let models = try await provider.listModels(apiKey: "sk-ant-secret-123")
         XCTAssertEqual(models.map(\.id), ["claude-haiku-5-5", "claude-sonnet-4-6"])
@@ -207,12 +208,12 @@ final class CloudCorrectionTests: XCTestCase {
         }
 
         let provider = OpenAICorrectionProvider(transport: transport, todayProvider: { fixedToday })
-        let edits = try await provider.correct(
+        let response = try await provider.correct(
             CorrectionPromptContext(text: "I would load it.", dictionaryTerms: ["Parakeet"], appName: "Notes"),
             modelID: "gpt-6-luna",
             apiKey: "sk-openai-secret-999"
         )
-        XCTAssertEqual(edits, [CorrectionEdit(original: "load", replacement: "love")])
+        XCTAssertEqual(response.edits, [CorrectionEdit(original: "load", replacement: "love")])
 
         let models = try await provider.listModels(apiKey: "sk-openai-secret-999")
         XCTAssertEqual(models.map(\.id), ["gpt-6-luna", "gpt-6.1-terra"])
@@ -265,12 +266,12 @@ final class CloudCorrectionTests: XCTestCase {
         let transport = URLSessionHTTPTransport(session: session)
         let provider = OpenAICorrectionProvider(transport: transport)
 
-        let edits = try await provider.correct(
+        let response = try await provider.correct(
             CorrectionPromptContext(text: "I would load it.", dictionaryTerms: [], appName: nil),
             modelID: "gpt-6-luna",
             apiKey: "sk-urlprotocol-test"
         )
-        XCTAssertEqual(edits, [CorrectionEdit(original: "load", replacement: "love")])
+        XCTAssertEqual(response.edits, [CorrectionEdit(original: "load", replacement: "love")])
     }
 
     func testAPIKeyIsRedactedFromErrorsAndLogs() async throws {
@@ -311,6 +312,193 @@ final class CloudCorrectionTests: XCTestCase {
         let allLogs = logBox.messages.joined(separator: "\n")
         XCTAssertFalse(allLogs.contains(secret))
         XCTAssertFalse(allLogs.contains("Bearer \(secret)"))
+    }
+
+    func testFastModeIsOptInAndSharedByDictationAndConnectionTest() async throws {
+        let secrets = InMemorySecretStore()
+        let normal = StubHTTPTransport { request in
+            let body = try jsonObject(from: request.httpBody)
+            XCTAssertEqual(body["service_tier"] as? String, "default")
+            return Self.emptyOpenAIResponse(request)
+        }
+        let service = CloudCorrectionService(secretStore: secrets, transport: normal, defaults: defaults)
+        service.isEnabled = true
+        service.selectedProvider = .openAI
+        try service.saveAPIKey("example")
+        XCTAssertFalse(service.openAIFastMode)
+        await service.testConnection()
+        XCTAssertEqual(normal.requestCount, 1)
+        service.openAIFastMode = true
+        XCTAssertEqual(service.testState, .idle)
+
+        let fast = StubHTTPTransport { request in
+            let body = try jsonObject(from: request.httpBody)
+            XCTAssertEqual(body["service_tier"] as? String, "fast")
+            XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "none")
+            return Self.emptyOpenAIResponse(request)
+        }
+        let restored = CloudCorrectionService(secretStore: secrets, transport: fast, defaults: defaults)
+        XCTAssertTrue(restored.openAIFastMode)
+        await restored.testConnection()
+        guard case .succeeded(_, _, fastUnconfirmed: true) = restored.testState else {
+            return XCTFail("The response reported standard processing for a Fast request")
+        }
+        let result = await restored.correct("I would load it.", dictionaryTerms: [], appBundleID: nil, appName: nil)
+        XCTAssertEqual(result.status, .unchanged)
+        XCTAssertEqual(fast.requestCount, 2)
+    }
+
+    nonisolated private static func emptyOpenAIResponse(_ request: URLRequest) -> (Data, URLResponse) {
+        httpResponse(url: request.url!, statusCode: 200, body: #"""
+        {"status":"completed","service_tier":"default","output":[{"type":"message","content":[{"type":"output_text","text":"{\"edits\":[]}"}]}]}
+        """#)
+    }
+
+    func testBenchmarkComparesModesWithoutSendingUserDataOrChangingSettings() async throws {
+        let transport = StubHTTPTransport { request in
+            if request.url?.path == "/v1/models" {
+                return httpResponse(url: request.url!, statusCode: 200, body: #"{"data":[{"id":"gpt-6-luna"},{"id":"gpt-6.1-terra"}]}"#)
+            }
+            let body = try jsonObject(from: request.httpBody)
+            let input = try XCTUnwrap(body["input"] as? String)
+            let sample = try jsonObject(from: Data(input.utf8))
+            XCTAssertNil(sample["target_app"] as? String)
+            XCTAssertEqual(sample["dictionary_terms"] as? [String], [])
+            XCTAssertTrue(CorrectionBenchmark.samples.contains { $0.input == sample["transcript"] as? String })
+            XCTAssertTrue(["default", "fast"].contains(body["service_tier"] as? String ?? ""))
+            return Self.emptyOpenAIResponse(request)
+        }
+        let service = CloudCorrectionService(secretStore: InMemorySecretStore(), transport: transport, defaults: defaults)
+        service.selectedProvider = .openAI
+        try service.saveAPIKey("example")
+        await service.refreshModels()
+        service.startBenchmark()
+        service.startBenchmark()
+        let end = ContinuousClock.now.advanced(by: .seconds(5))
+        while service.benchmark?.isRunning == true, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let report = try XCTUnwrap(service.benchmark)
+        XCTAssertEqual(report.rows.count, 4)
+        XCTAssertEqual(report.completed, 16)
+        XCTAssertEqual(transport.requestCount, 17)
+        for row in report.rows {
+            XCTAssertEqual(row.correct, 2)
+            XCTAssertEqual(row.unconfirmedTier, row.tier == .fast ? 4 : 0)
+            XCTAssertNotNil(row.averageMilliseconds)
+        }
+        XCTAssertFalse(service.isEnabled)
+        XCTAssertFalse(service.openAIFastMode)
+        XCTAssertEqual(service.currentModelID, "gpt-6-luna")
+        XCTAssertEqual(service.testState, .idle)
+    }
+
+    func testBenchmarkSeparatesAccuracyFromSpeedAndCountsFailedRequests() async throws {
+        var row = CorrectionBenchmark.Row(model: .init(id: "example"), tier: .fast)
+        for sample in CorrectionBenchmark.samples {
+            let fixes = [CorrectionEdit(original: "whether", replacement: "weather"),
+                         CorrectionEdit(original: "dive", replacement: "drive")]
+            let edits = fixes.filter { sample.input.contains($0.original) && sample.expected.contains($0.replacement) }
+            row.record(.init(edits: edits, serviceTier: "priority"), for: sample, duration: .seconds(3))
+        }
+        XCTAssertEqual(row.correct, 4)
+        XCTAssertEqual(row.onTime, 0)
+        XCTAssertEqual(row.unconfirmedTier, 0)
+        row.recordFailure()
+        let invalid = CorrectionEdit(original: "missing", replacement: "irrelevant")
+        row.record(.init(edits: [invalid], serviceTier: "fast"), for: CorrectionBenchmark.samples[0], duration: .milliseconds(500))
+        XCTAssertEqual(row.attempts, 6)
+        XCTAssertEqual(row.correct, 4)
+        XCTAssertEqual(row.onTime, 1)
+        XCTAssertEqual(row.failures, 1)
+        XCTAssertEqual(row.averageMilliseconds, 2500)
+    }
+
+    func testUnavailableSavedModelStaysSelectableButIsNotBenchmarked() async throws {
+        let transport = StubHTTPTransport { request in
+            httpResponse(url: request.url!, statusCode: 200, body: #"{"data":[{"id":"gpt-6-luna"}]}"#)
+        }
+        let service = CloudCorrectionService(secretStore: InMemorySecretStore(), transport: transport, defaults: defaults)
+        service.selectedProvider = .openAI
+        service.setSelectedModelID("gpt-6.1-terra")
+        try service.saveAPIKey("example")
+        XCTAssertTrue(service.benchmarkPlan.rows.isEmpty)
+        await service.refreshModels()
+        XCTAssertEqual(service.currentModelID, "gpt-6.1-terra")
+        XCTAssertEqual(service.benchmarkPlan.rows.map { $0.model.id }, ["gpt-6-luna", "gpt-6-luna"])
+    }
+
+    func testRevokingPermissionOrFastModeDuringKeyReadPreventsDispatch() async throws {
+        for setting in ["enabled", "tier", "exclusions", "key"] {
+            let release = DispatchSemaphore(value: 0)
+            let reading = expectation(description: "Reading the saved key")
+            let secrets = HangingSecretStore(release: release, reading: reading)
+            let transport = StubHTTPTransport { request in
+                XCTFail("Request sent after changing \(setting)")
+                return Self.emptyOpenAIResponse(request)
+            }
+            let service = CloudCorrectionService(secretStore: secrets, transport: transport, defaults: defaults)
+            service.selectedProvider = .openAI
+            service.isEnabled = true
+            service.openAIFastMode = true
+            service.removeExcludedBundleID("test.editor")
+            let live = Task {
+                await service.correct("Please check the file.", dictionaryTerms: [], appBundleID: "test.editor", appName: nil)
+            }
+            await fulfillment(of: [reading], timeout: 2)
+            switch setting {
+            case "enabled": service.isEnabled = false
+            case "tier": service.openAIFastMode = false
+            case "exclusions": service.addExcludedBundleID("test.editor")
+            default: try service.removeAPIKey()
+            }
+            release.signal()
+            let result = await live.value
+            XCTAssertEqual(result.status, .skipped)
+            XCTAssertEqual(result.outputText, "Please check the file.")
+            XCTAssertEqual(transport.requestCount, 0)
+        }
+    }
+
+    func testLiveCorrectionAndBenchmarkNeverCompete() async throws {
+        let comparing = expectation(description: "Benchmark started")
+        let cancelled = expectation(description: "Benchmark transport cancelled")
+        let dictating = expectation(description: "Live correction started")
+        let gate = AsyncGate()
+        let transport = StubHTTPTransport { request in
+            if request.url?.path == "/v1/models" {
+                return httpResponse(url: request.url!, statusCode: 200, body: #"{"data":[{"id":"gpt-6-luna"}]}"#)
+            }
+            if String(decoding: request.httpBody!, as: UTF8.self).contains("Live correction") {
+                dictating.fulfill()
+                await gate.wait()
+            } else {
+                comparing.fulfill()
+                do { try await Task.sleep(for: .seconds(30)) }
+                catch { cancelled.fulfill(); throw error }
+            }
+            return Self.emptyOpenAIResponse(request)
+        }
+        let service = CloudCorrectionService(secretStore: InMemorySecretStore(), transport: transport, defaults: defaults)
+        service.isEnabled = true
+        service.selectedProvider = .openAI
+        try service.saveAPIKey("example")
+        await service.refreshModels()
+        service.startBenchmark()
+        await fulfillment(of: [comparing], timeout: 2)
+        let live = Task {
+            await service.correct("Live correction takes priority.", dictionaryTerms: [], appBundleID: nil, appName: nil)
+        }
+        await fulfillment(of: [cancelled, dictating], timeout: 1)
+        XCTAssertTrue(service.isCorrecting)
+        service.startBenchmark()
+        XCTAssertNil(service.benchmark)
+        await gate.open()
+        let result = await live.value
+        XCTAssertEqual(result.status, .unchanged)
+        XCTAssertFalse(service.isCorrecting)
+        XCTAssertEqual(transport.requestCount, 3)
+        XCTAssertFalse(service.isCircuitOpen)
     }
 
     // MARK: - Edit Validator
@@ -851,7 +1039,7 @@ final class CloudCorrectionTests: XCTestCase {
         XCTAssertFalse(serializedDefaults.contains("sk-openai-saved"))
 
         await service.testConnection()
-        if case .succeeded(let ms, let modelID) = service.testState {
+        if case .succeeded(let ms, let modelID, _) = service.testState {
             XCTAssertGreaterThanOrEqual(ms, 1)
             XCTAssertEqual(modelID, "gpt-6.1-terra")
         } else {
@@ -1473,11 +1661,15 @@ private final class ThreadRecordingSecretStore: SecretStore, @unchecked Sendable
 private final class HangingSecretStore: SecretStore, @unchecked Sendable {
     private let release: DispatchSemaphore
 
-    init(release: DispatchSemaphore) {
+    private let reading: XCTestExpectation?
+
+    init(release: DispatchSemaphore, reading: XCTestExpectation? = nil) {
         self.release = release
+        self.reading = reading
     }
 
     func read(account: String) throws -> String? {
+        reading?.fulfill()
         _ = release.wait(timeout: .now() + .seconds(5))
         return "sk-ant-late"
     }

@@ -438,9 +438,9 @@ private final class ReplayCorrectionProvider: CloudCorrectionProvider, @unchecke
 
     var contexts: [CorrectionPromptContext] { lock.withLock { received } }
 
-    func correct(_ context: CorrectionPromptContext, modelID: String, apiKey: String) async throws -> [CorrectionEdit] {
+    func correct(_ context: CorrectionPromptContext, modelID: String, apiKey: String) async throws -> CorrectionResponse {
         lock.withLock { received.append(context) }
-        return try await reply(context)
+        return CorrectionResponse(edits: try await reply(context))
     }
 
     func listModels(apiKey: String) async throws -> [CloudModelOption] {

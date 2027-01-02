@@ -61,12 +61,34 @@ public struct CorrectionEdit: Codable, Equatable, Sendable {
     }
 }
 
+public enum OpenAIServiceTier: String, Sendable {
+    case standard = "default"
+    case fast
+
+    func matches(_ reported: String?) -> Bool {
+        reported == rawValue || (self == .fast && reported == "priority")
+    }
+}
+
+public struct CorrectionResponse: Sendable {
+    public let edits: [CorrectionEdit]
+    public let serviceTier: String?
+
+    public init(edits: [CorrectionEdit], serviceTier: String? = nil) {
+        self.edits = edits
+        self.serviceTier = serviceTier
+    }
+}
+
 public struct CorrectionPromptContext: Equatable, Sendable {
     public let text: String
     public let dictionaryTerms: [String]
     public let appName: String?
 
-    public init(text: String, dictionaryTerms: [String], appName: String?) {
+    public let openAITier: OpenAIServiceTier?
+
+    public init(text: String, dictionaryTerms: [String], appName: String?, openAITier: OpenAIServiceTier? = nil) {
+        self.openAITier = openAITier
         self.text = text
         self.dictionaryTerms = dictionaryTerms
         self.appName = appName

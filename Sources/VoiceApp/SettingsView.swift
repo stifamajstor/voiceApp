@@ -1061,7 +1061,7 @@ private struct CorrectionSection: View {
                     runTest()
                 }
                 .buttonStyle(NeonButtonStyle())
-                .disabled((!hasSavedKey && trimmedAPIKeyInput.isEmpty) || correction.testState == .testing)
+                .disabled((!hasSavedKey && trimmedAPIKeyInput.isEmpty) || correction.isTesting || correction.benchmark?.isRunning == true)
             }
 
             if let modelsError = correction.modelsError {
@@ -1070,7 +1070,16 @@ private struct CorrectionSection: View {
                     .font(.callout)
             }
 
+            if correction.selectedProvider == .openAI {
+                Toggle("Fast mode", isOn: $correction.openAIFastMode)
+                    .toggleStyle(.switch)
+                Text("Requests faster responses from OpenAI at a higher price. Off uses Standard. Dictation waits up to 2 seconds either way.")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+            }
+
             testStatusView
+
+            CorrectionBenchmarkView(correction: correction, canRun: hasSavedKey && trimmedAPIKeyInput.isEmpty)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -1176,7 +1185,7 @@ private struct CorrectionSection: View {
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
-        case .succeeded(let ms, let modelID):
+        case .succeeded(let ms, let modelID, let fastUnconfirmed):
             Label(
                 ms > 2000
                     ? "Connected (\(modelID)) in \(ms) ms — slower than the 2.0 s dictation limit"
@@ -1185,6 +1194,10 @@ private struct CorrectionSection: View {
             )
             .foregroundStyle(ms > 2000 ? Theme.warning : Theme.neon)
             .font(.callout)
+            if fastUnconfirmed {
+                Text("OpenAI didn’t confirm Fast mode for this test.")
+                    .foregroundStyle(Theme.warning).font(.caption)
+            }
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(Theme.warning)
