@@ -88,7 +88,8 @@ public final class MemoryStore: Sendable {
         correctionProvider: String? = nil,
         correctionModel: String? = nil,
         correctionStatus: String? = nil,
-        correctionReason: String? = nil
+        correctionReason: String? = nil,
+        correctionMilliseconds: Int? = nil
     ) throws -> MemoryRecord {
         if let durationSeconds, !durationSeconds.isFinite || durationSeconds < 0 {
             throw StoreError.invalidDuration
@@ -105,7 +106,8 @@ public final class MemoryStore: Sendable {
             correctionProvider: correctionProvider,
             correctionModel: correctionModel,
             correctionStatus: correctionStatus,
-            correctionReason: correctionReason
+            correctionReason: correctionReason,
+            correctionMilliseconds: correctionMilliseconds
         )
         return try database.write { db in
             try record.insert(db)
@@ -125,7 +127,7 @@ public final class MemoryStore: Sendable {
         records.id, records.deviceID, records.kind, records.createdAt, records.rawText, records.finalText,
         records.appBundleID, records.appName, records.project, records.modelID, records.durationSeconds,
         records.audioPath, records.deletedAt, records.correctionInputText, records.correctionProvider,
-        records.correctionModel, records.correctionStatus, records.correctionReason
+        records.correctionModel, records.correctionStatus, records.correctionReason, records.correctionMilliseconds
         """
 
     public func fetch(id: UUID) throws -> MemoryRecord? {
@@ -275,7 +277,7 @@ public final class MemoryStore: Sendable {
                         appBundleID = NULL, appName = NULL, project = NULL, modelID = NULL,
                         durationSeconds = NULL, audioPath = NULL,
                         correctionInputText = NULL, correctionProvider = NULL, correctionModel = NULL,
-                        correctionStatus = NULL, correctionReason = NULL,
+                        correctionStatus = NULL, correctionReason = NULL, correctionMilliseconds = NULL,
                         deletedAt = ?
                     WHERE id = ?
                     """, arguments: [Date.now.timeIntervalSince1970, id.uuidString])
@@ -623,6 +625,15 @@ public final class MemoryStore: Sendable {
                     for column in columns { table.column(column + "Folded") }
                 }
             }
+        }
+        migrator.registerMigration("correction.addMilliseconds") { db in
+            try db.execute(sql: """
+                ALTER TABLE records ADD COLUMN correctionMilliseconds INTEGER
+                CHECK (correctionMilliseconds IS NULL OR (
+                    deletedAt IS NULL AND kind = 'dictation'
+                    AND typeof(correctionMilliseconds) = 'integer' AND correctionMilliseconds >= 0
+                ))
+                """)
         }
         return migrator
     }

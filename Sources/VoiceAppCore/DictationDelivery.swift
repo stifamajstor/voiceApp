@@ -54,12 +54,15 @@ public final class DictationDelivery {
         // Cloud correction runs strictly on the dictation paste path (.dictation).
         // Voice notes (.note) bypass cloud correction and remain guarded against accidental routing.
         let outcome: CorrectionOutcome
+        var correctionMilliseconds: Int?
         if let cloudCorrection, kind == .dictation {
             var correctionCompleted = false
             defer { correctionCompleted = true }
+            let dictionaryTerms = dictionary.terms.map(\.text)
+            let start = ContinuousClock.now
             outcome = await cloudCorrection.correct(
                 cleanup.text,
-                dictionaryTerms: dictionary.terms.map(\.text),
+                dictionaryTerms: dictionaryTerms,
                 protectedRanges: cleanup.protectedRanges,
                 appBundleID: appBundleID,
                 appName: appName,
@@ -68,6 +71,13 @@ public final class DictationDelivery {
                     willCorrect()
                 }
             )
+            let elapsed = start.duration(to: .now)
+            switch outcome.status {
+            case .applied, .unchanged, .fallback:
+                correctionMilliseconds = Int(elapsed / .milliseconds(1))
+            case .skipped, nil:
+                break
+            }
         } else {
             outcome = CorrectionOutcome(outputText: cleanup.text)
         }
@@ -83,7 +93,8 @@ public final class DictationDelivery {
             correctionProvider: outcome.provider?.rawValue,
             correctionModel: outcome.modelID,
             correctionStatus: outcome.status?.rawValue,
-            correctionReason: outcome.reason
+            correctionReason: outcome.reason,
+            correctionMilliseconds: correctionMilliseconds
         )
         try await history.deliver(completed, destination: destination, paste: paste)
         return true

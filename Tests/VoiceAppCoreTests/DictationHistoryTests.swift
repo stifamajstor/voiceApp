@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import GRDB
+@testable import VoiceApp
 @testable import VoiceAppCore
 import XCTest
 
@@ -21,6 +22,59 @@ final class DictationHistoryTests: XCTestCase {
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
         }
+    }
+
+    func testHistoryShowsOnlyTheCorrectionWaitAndPreservesTheOutcome() async throws {
+        let repository = SQLiteHistoryRepository(directory: directory)
+        let history = DictationHistory(repository: repository, notifications: FakeNotifications(), defaults: defaults)
+        await history.start().value
+        let dictionary = UserDictionary(repository: repository)
+        await dictionary.start().value
+        let outcomes: [(CorrectionStatus?, String?)] = [
+            (.applied, "corrected (test-model)"), (.unchanged, "checked (test-model)"),
+            (.fallback, "fell back: Offline"), (.skipped, "skipped: Excluded"), (nil, nil)
+        ]
+        for (status, label) in outcomes {
+            let delivery = DictationDelivery(history: history, dictionary: dictionary,
+                                             cloudCorrection: DelayedCorrection(status: status))
+            let start = ContinuousClock.now
+            var timeToPaste: Duration?
+            _ = try await delivery.deliver(rawText: "Open the window", appBundleID: nil, appName: nil,
+                                           modelID: "local", durationSeconds: 30) { _ in
+                timeToPaste = start.duration(to: .now)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            await history.pendingSave?.value
+            let results = try await repository.records(query: "window", limit: 1)
+            let record = try XCTUnwrap(results.first)
+            XCTAssertEqual(record.correctionStatus, status?.rawValue)
+            XCTAssertNil(record.audioPath)
+            if let label, status != .skipped {
+                let milliseconds = try XCTUnwrap(record.correctionMilliseconds)
+                XCTAssertGreaterThanOrEqual(milliseconds, 20)
+                XCTAssertLessThanOrEqual(Duration.milliseconds(milliseconds), try XCTUnwrap(timeToPaste))
+                XCTAssertEqual(HistoryView.correctionSummary(for: record), "\(label) · \(milliseconds) ms")
+            } else {
+                XCTAssertNil(record.correctionMilliseconds)
+                XCTAssertEqual(HistoryView.correctionSummary(for: record), label)
+            }
+        }
+    }
+
+    func testCorrectionTimeStaysOutOfNotesAndDisabledHistory() async throws {
+        let repository = SQLiteHistoryRepository(directory: directory)
+        let history = DictationHistory(repository: repository, notifications: FakeNotifications(), defaults: defaults)
+        await history.start().value
+        history.saveEnabled = false
+        let result = CompletedDictation(rawText: "Private", finalText: "Private", appBundleID: nil, appName: nil,
+                                         modelID: "local", durationSeconds: 1, correctionStatus: "unchanged",
+                                         correctionMilliseconds: 123)
+        await history.deliver(result) { XCTAssertEqual($0, "Private") }
+        await history.pendingSave?.value
+        XCTAssertTrue(try records().isEmpty)
+        try await repository.appendNote(result)
+        let note = try await repository.note(id: result.id)
+        XCTAssertNil(try XCTUnwrap(note).record.correctionMilliseconds)
     }
 
     func testDeliverySavesSnapshotAfterPasteAndSurvivesRelaunch() async throws {
@@ -862,6 +916,20 @@ final class DictationHistoryTests: XCTestCase {
         let store = try MemoryStore(directory: directory)
         defer { try? store.close() }
         return try store.listRecent(limit: .max)
+    }
+}
+
+private final class DelayedCorrection: CloudCorrecting {
+    let status: CorrectionStatus?
+
+    init(status: CorrectionStatus?) { self.status = status }
+
+    func correct(_ text: String, dictionaryTerms: [String], protectedRanges: [Range<String.Index>],
+                 appBundleID: String?, appName: String?) async -> CorrectionOutcome {
+        try? await Task.sleep(for: .milliseconds(20))
+        let reason = status == .fallback ? "Offline" : status == .skipped ? "Excluded" : nil
+        return CorrectionOutcome(outputText: status == .applied ? "Open the window." : text,
+                                 modelID: "test-model", status: status, reason: reason)
     }
 }
 

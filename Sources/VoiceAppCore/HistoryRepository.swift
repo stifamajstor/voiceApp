@@ -14,6 +14,7 @@ public struct CompletedDictation: Sendable {
     public let correctionModel: String?
     public let correctionStatus: String?
     public let correctionReason: String?
+    public let correctionMilliseconds: Int?
 
     public init(
         id: UUID = UUID(),
@@ -28,7 +29,8 @@ public struct CompletedDictation: Sendable {
         correctionProvider: String? = nil,
         correctionModel: String? = nil,
         correctionStatus: String? = nil,
-        correctionReason: String? = nil
+        correctionReason: String? = nil,
+        correctionMilliseconds: Int? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -43,6 +45,7 @@ public struct CompletedDictation: Sendable {
         self.correctionModel = correctionModel
         self.correctionStatus = correctionStatus
         self.correctionReason = correctionReason
+        self.correctionMilliseconds = correctionMilliseconds
     }
 }
 
@@ -113,7 +116,8 @@ public actor SQLiteHistoryRepository: HistoryRepository, DictionaryRepository {
             correctionProvider: dictation.correctionProvider,
             correctionModel: dictation.correctionModel,
             correctionStatus: dictation.correctionStatus,
-            correctionReason: dictation.correctionReason
+            correctionReason: dictation.correctionReason,
+            correctionMilliseconds: dictation.correctionMilliseconds
         )
     }
 
@@ -161,7 +165,7 @@ public actor SQLiteHistoryRepository: HistoryRepository, DictionaryRepository {
             appName: note.appName, modelID: note.modelID, durationSeconds: note.durationSeconds,
             // Notes receive only the local dictionary pass; cloud metadata is deliberately absent.
             correctionInputText: nil, correctionProvider: nil, correctionModel: nil,
-            correctionStatus: nil, correctionReason: nil)
+            correctionStatus: nil, correctionReason: nil, correctionMilliseconds: nil)
     }
 
     public func note(id: UUID) async throws -> VoiceNote? { try availableStore().note(id: id) }
