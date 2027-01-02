@@ -78,6 +78,41 @@ final class DictationCleanupTests: XCTestCase {
         }
     }
 
+    func testCommaRestartsRequireAMatchingLeadInAndContinuation() {
+        let cases = [
+            ("I need, I need to check my notes.", "I need to check my notes."),
+            ("I want to, I want to start again.", "I want to start again."),
+            ("One more thing. Can you, can you check?", "One more thing. Can you check?"),
+            ("I need— I need to check my notes.", "I need to check my notes."),
+        ]
+        for (raw, expected) in cases {
+            XCTAssertEqual(DictationCleanup.apply(raw, mode: .removeFillers).text, expected, raw)
+            XCTAssertEqual(DictationCleanup.apply(raw, mode: .verbatim).text, raw)
+        }
+
+        for raw in [
+            "I need, I need!",
+            "I want to, I want to.",
+            "Can you, can you?",
+            "Open Finder, open Finder now.",
+            "Keep “Wait. I need, I need to check my notes.”",
+            "I need 5, I need 6 copies.",
+            "I need, I want to check my notes.",
+        ] {
+            XCTAssertEqual(DictationCleanup.apply(raw, mode: .removeFillers).text, raw)
+        }
+    }
+
+    func testCommaRestartPreservesProtectedLeadIns() throws {
+        let raw = "I need, I need to check my notes."
+        for options: String.CompareOptions in [[], .backwards] {
+            let range = try XCTUnwrap(raw.range(of: "I need", options: options))
+            let cleaned = DictationCleanup.apply(raw, mode: .removeFillers, protectedRanges: [range])
+            XCTAssertEqual(cleaned.text, raw)
+            XCTAssertEqual(cleaned.protectedRanges, [range])
+        }
+    }
+
     func testDictionaryProtectionSurvivesCleanupAndUnicodeOffsets() throws {
         let text = "Um, 👩‍👧 I need need help with voice app."
         let range = try XCTUnwrap(text.range(of: "voice app"))

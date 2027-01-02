@@ -66,6 +66,55 @@ final class ReminderReviewFindingsTests: XCTestCase {
         await history.pendingSave?.value
     }
 
+    func testRetryReloadsEditedRemindersAndRefillsTheNotificationWindow() async throws {
+        let store = try MemoryStore(directory: directory)
+        defer { try? store.close() }
+        let limit = NoteReminderScheduler.pendingLimit
+        let due = start.addingTimeInterval(60)
+        let moved = due.addingTimeInterval(120)
+        var ids: [UUID] = []
+        for index in 0..<(limit + 5) {
+            let note = try store.append(kind: .note, rawText: "note \(index)")
+            let date = index < 4 ? due : due.addingTimeInterval(Double(index) * 60)
+            try store.setNoteReminder(id: note.id, date: date)
+            ids.append(note.id)
+        }
+
+        let fake = FakeNotifications()
+        fake.status = .denied
+        let clock = TestClock(start)
+        let timer = FakeReminderTimer()
+        let history = DictationHistory(
+            repository: SQLiteHistoryRepository(directory: directory, busyTimeout: 0.01),
+            notifications: fake, reminderTimer: timer, now: { clock.now },
+            defaults: defaults, debounce: { _ in }, log: { _ in })
+        await history.start().value
+        XCTAssertTrue(fake.pending.isEmpty)
+        clock.now = try XCTUnwrap(timer.armedAt)
+        let lock = try ExclusiveSQLiteLock(path: directory.appending(path: "store.sqlite").path)
+        await wake(history, timer)
+        lock.release()
+        XCTAssertNotNil(history.notificationError)
+        let retry = try XCTUnwrap(timer.armedAt)
+        XCTAssertGreaterThan(retry, clock.now)
+        XCTAssertLessThanOrEqual(retry.timeIntervalSince(clock.now), 60)
+
+        // Write through the second connection so only the retry can wake the scheduler.
+        try store.setNoteDone(id: ids[1], isDone: true)
+        try store.setNoteReminder(id: ids[2], date: nil)
+        try store.setNoteReminder(id: ids[3], date: moved)
+        fake.status = .authorized
+        clock.now = retry
+        await wake(history, timer)
+        XCTAssertNil(history.notificationError)
+        XCTAssertEqual(catchUpAlerts(fake), ["note 0"])
+        XCTAssertEqual(Set(fake.pending.values.compactMap(\.noteID)), Set(ids[3..<(3 + limit)]))
+        XCTAssertEqual(timer.armedAt, moved.addingTimeInterval(DictationHistory.reminderWakeDelay))
+        await history.reconcileReminders().value
+        XCTAssertEqual(catchUpAlerts(fake), ["note 0"])
+        XCTAssertEqual(fake.pending.count, limit)
+    }
+
     func testTimerRetriesLockedStoreAndCatchesUpOnceWithoutAnExternalWake() async throws {
         let fake = FakeNotifications()
         let clock = TestClock(start)
