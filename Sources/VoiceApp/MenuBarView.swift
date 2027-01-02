@@ -24,6 +24,25 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if correctionLearning.suggestion != nil {
+                HStack {
+                    Button("Review dictionary correction…", systemImage: "book.closed.fill", action: openCorrectionReview)
+                        .buttonStyle(NeonButtonStyle(prominent: true))
+                    Spacer()
+                    Button("Dismiss") { correctionLearning.dismiss() }
+                        .buttonStyle(.borderless)
+                }
+                .disabled(correctionLearning.isSaving)
+            } else if let deadline = correctionLearning.observationDeadline {
+                HStack {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("Checking pasted text · \(max(0, Int(ceil(deadline.timeIntervalSince(context.date)))))s")
+                    }
+                    Spacer()
+                    Button("Stop") { correctionLearning.stopObservation() }
+                }
+                .font(.callout)
+            }
             VStack(alignment: .leading, spacing: 9) {
                 modelSection
                 Divider()
@@ -230,10 +249,9 @@ struct MenuBarView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("Updating notes")
                 }
                 Spacer(minLength: 0)
-                Button(
-                    correctionLearning.suggestion == nil ? "Correct a dictionary term…" : "Review dictionary correction…",
-                    systemImage: "book.closed", action: openCorrectionReview
-                )
+                if correctionLearning.suggestion == nil {
+                    Button("Correct a dictionary term…", systemImage: "book.closed", action: openCorrectionReview)
+                }
             }
             .controlSize(.small)
             if let feedback = history.noteFeedback {
@@ -242,7 +260,7 @@ struct MenuBarView: View {
             if let error = history.noteDeleteError ?? history.noteError {
                 Text(error).font(.caption).foregroundStyle(Theme.warning)
             }
-            if let message = correctionLearning.message {
+            if correctionLearning.suggestion == nil, let message = correctionLearning.message {
                 Text(message).font(.caption).foregroundStyle(Theme.textSecondary)
             }
         }

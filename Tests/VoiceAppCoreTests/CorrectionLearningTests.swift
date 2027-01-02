@@ -107,6 +107,47 @@ final class CorrectionLearningTests: XCTestCase {
         XCTAssertEqual(dictionary.terms.count, 1)
     }
 
+    func testPendingCorrectionSurvivesAnotherPasteUntilReviewed() async throws {
+        enable()
+        start()
+        observer.next = .text("Use Mac today")
+        learning.checkObservation()
+        clock += 0.9
+        learning.checkObservation()
+        let pending = try XCTUnwrap(learning.suggestion)
+
+        learning.prepareForPaste("Another dictation", processID: 123, bundleID: "com.example.editor")
+        learning.pasteCompleted(true)
+        learning.checkObservation()
+        XCTAssertEqual(learning.suggestion, pending)
+        XCTAssertNil(learning.observationDeadline)
+        XCTAssertEqual(observer.preparations, 1)
+        XCTAssertTrue(dictionary.terms.isEmpty)
+
+        await learning.confirm(id: pending.id)
+        XCTAssertEqual(dictionary.correct("Use Meg today").text, "Use Mac today")
+        start()
+    }
+
+    func testCapitalizationFixRequiresConfirmationAndUsesCanonicalSpelling() async throws {
+        enable()
+        learning.prepareForPaste("Try github.", processID: 123, bundleID: "com.example.editor")
+        learning.pasteCompleted(true)
+        learning.checkObservation()
+        observer.next = .text("Try GitHub.")
+        learning.checkObservation()
+        clock += 0.9
+        learning.checkObservation()
+        let pending = try XCTUnwrap(learning.suggestion)
+        XCTAssertEqual(pending.original, "github")
+        XCTAssertEqual(pending.replacement, "GitHub")
+        XCTAssertEqual(dictionary.correct("Try github.").text, "Try github.")
+
+        await learning.confirm(id: pending.id)
+        XCTAssertEqual(dictionary.correct("Try github.").text, "Try GitHub.")
+        XCTAssertEqual(dictionary.terms.first?.aliases, [])
+    }
+
     func testUndoAndDismissalCannotSave() async {
         enable()
         start()
@@ -172,6 +213,8 @@ final class CorrectionLearningTests: XCTestCase {
             XCTAssertNil(LearnedCorrection.detect(original: "Use Meg today", edited: edited), edited)
         }
         XCTAssertNil(LearnedCorrection.detect(original: "Meg and Meg", edited: "Mac and Meg"))
+        XCTAssertNil(LearnedCorrection.detect(original: "github and GitHub", edited: "GitHub and GitHub"))
+        XCTAssertNil(LearnedCorrection(original: "Meg", replacement: " Meg "))
         XCTAssertNil(LearnedCorrection(original: "Meg", replacement: "two words"))
         XCTAssertNil(LearnedCorrection(original: "Meg", replacement: String(repeating: "a", count: 101)))
         XCTAssertEqual(LearnedCorrection.detect(original: "Use Meg today", edited: "Use MacBook today")?.replacement, "MacBook")

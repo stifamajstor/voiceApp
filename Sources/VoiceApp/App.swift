@@ -74,7 +74,7 @@ struct VoiceApp: App {
                 .environmentObject(termination)
                 .environmentObject(correctionLearning)
         } label: {
-            MenuBarIcon(dictation: dictation, modelManager: modelManager, history: history)
+            MenuBarIcon(dictation: dictation, modelManager: modelManager, history: history, learning: correctionLearning)
         }
         .menuBarExtraStyle(.window)
 
@@ -96,6 +96,7 @@ struct MenuBarIcon: View {
     @ObservedObject var dictation: DictationController
     @ObservedObject var modelManager: ModelManager
     @ObservedObject var history: DictationHistory
+    @ObservedObject var learning: CorrectionLearning
 
     var body: some View {
         switch dictation.state {
@@ -110,6 +111,14 @@ struct MenuBarIcon: View {
         case .idle:
             if history.noteFeedback != nil {
                 Image(systemName: "checkmark.circle").help("Note saved")
+            } else if learning.suggestion != nil {
+                Image(systemName: "book.closed.fill")
+                    .accessibilityLabel("Dictionary correction ready for review")
+                    .help("Review dictionary correction")
+            } else if learning.observationDeadline != nil {
+                Image(systemName: "timer")
+                    .accessibilityLabel("Checking pasted text for a correction")
+                    .help("Checking pasted text for a correction")
             } else if modelManager.loadState == .loading {
                 Image(systemName: "ellipsis.circle")
             } else {

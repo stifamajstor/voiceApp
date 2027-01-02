@@ -1,19 +1,13 @@
 # Correction learning
 
-Correction learning starts disabled with no approved applications. Enable it and enter an
-application's bundle ID in Settings to approve observation after an automatic dictation paste.
-Cloud correction exclusions also block observation. Voice notes and clipboard-only delivery
-never start it.
+1. In **Settings → Learning**, enable **Suggest dictionary fixes after paste**. Choose **Approve app…** and select an editor. Both observation and app approval are off by default.
+2. Dictate into the editor. A timer icon in the menu bar means VoiceApp can check the text it pasted. Open the menu to see the countdown or stop early.
+3. Within ten seconds, fix one word, including its capitalization if needed. Leave the change in place for a second.
+4. When the icon changes to a book, open **Review dictionary correction…**. Check both words and choose **Save to dictionary** or **Dismiss**. Closing the review also discards the proposal.
 
-A separate panel shows the remaining observation time and a Stop button. Observation ends
-within ten seconds of the paste, or sooner on a stable term correction, focus loss, permission
-loss, a disallowed app, an invalid range, or disabling the feature. Review shows the misheard
-term and replacement. Save writes the replacement and alias through `UserDictionary`.
-Dismiss and closing review discard the proposal. Dictionary validation rejects conflicts.
+The proposal stays in memory across subsequent dictations. VoiceApp pauses new observations until you resolve it. A saved correction applies to future matching dictations across apps. An approved editor only determines where VoiceApp may observe edits.
 
-Use **Correct a dictionary term…** in the menu for manual correction, including when a field
-cannot support observation. Enter both terms, choose Review, and then choose Save. Before
-saving, the review explains that confirmed terms follow existing cloud correction settings.
+An excluded app, clipboard-only delivery or a voice note never starts observation. If an editor cannot verify the pasted range, use **Correct a dictionary term…** in the menu for manual review.
 
 ## Observation boundary
 

@@ -1,6 +1,6 @@
 # Try VoiceApp on your Mac
 
-**Start with [#5](#5-correction-suggestions).** Try one step at a time. Stop if anything unexpected happens. A reply like “#5A — no countdown in TextEdit” is enough.
+**Start with [#5](#5-correction-suggestions).** Try one step at a time. Stop if anything unexpected happens. A reply like “#5A — no timer icon in TextEdit” is enough.
 
 Use a blank document and made-up text. Put settings back when you finish.
 
@@ -19,17 +19,17 @@ Use a blank document and made-up text. Put settings back when you finish.
 
 1. Dictate “Please check Lantern today” into TextEdit.
 2. Within 10 seconds, change just **Lantern** to **Lanturn**. Wait a second.
-3. Click **Review…**, then **Dismiss**.
+3. Click the book in the menu bar → **Review dictionary correction…** → **Dismiss**.
 
 **Pass** — VoiceApp offers the change once. Nothing is added to the dictionary.
 
-No countdown? Stop here and report the editor name. Some editors don’t expose the pasted text.
+No timer icon after pasting? Stop here and report the editor name. Some editors don’t expose the pasted text.
 
 <details>
 <summary>B. Does saving work?</summary>
 
 
-1. Repeat A. This time click **Save dictionary correction**.
+1. Repeat A. This time click **Save to dictionary**.
 2. Dictate the same sentence again.
 
 **Pass** — You get “Please check Lanturn today.”
@@ -45,8 +45,8 @@ Try just one variation at a time, before saving the correction.
 
 - Undo the edit immediately → no suggestion.
 - Wait more than 10 seconds before editing → no suggestion.
-- Switch to another app → the countdown stops.
-- Dictate in an unapproved app → no countdown.
+- Switch to another app → the timer disappears.
+- Dictate in an unapproved app → no timer icon.
 - If the editor can’t be observed, try **Learning → Correct a term manually…** → review appears before saving.
 
 </details>
