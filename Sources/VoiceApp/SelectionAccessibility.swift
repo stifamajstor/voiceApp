@@ -72,15 +72,67 @@ final class SelectionDestination {
 
 @MainActor
 enum SelectionAccessibility {
+    private static let editorRoles = [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole]
+    private static let webArea = "AXWebArea"
+
+    @MainActor
+    struct Access {
+        var trusted: () -> Bool = { AXIsProcessTrusted() }
+        var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+        var frontmostApplication: () -> (pid: pid_t, name: String)? = {
+            guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+            return (app.processIdentifier, app.localizedName ?? "Selected app")
+        }
+        var attribute: (AXUIElement, String) throws -> CFTypeRef? = { element, name in
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+            case .success: return value
+            case .attributeUnsupported, .noValue: return nil
+            default: throw SelectionAccessError.unavailable
+            }
+        }
+        var parameter: (AXUIElement, String, CFTypeRef) -> CFTypeRef? = { element, name, range in
+            var value: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, range, &value) == .success
+            else { return nil }
+            return value
+        }
+    }
+
     /// The only selected-text read in the app. Called exclusively by the selection shortcut.
     static func captureSelection() throws -> SelectionSource {
-        let (field, element, _) = try focusedField()
-        guard let text = FocusPrivacy.attribute(element, kAXSelectedTextAttribute) as? String else {
+        try captureSelection(using: Access())
+    }
+
+    static func captureSelection(using access: Access) throws -> SelectionSource {
+        let source = try focusedSource(using: access)
+        func checkFocus() throws {
+            let current = try focusedSource(using: access)
+            guard current.field == source.field, current.role == source.role else {
+                throw SelectionAccessError.unavailable
+            }
+        }
+
+        let element = source.element
+        let text: String
+        if let selected = try access.attribute(element, kAXSelectedTextAttribute) {
+            guard let string = selected as? String else { throw SelectionAccessError.unavailable }
+            text = string
+        } else if source.role == webArea,
+                  let range = try access.attribute(element, kAXSelectedTextMarkerRangeAttribute),
+                  CFGetTypeID(range) == AXTextMarkerRangeGetTypeID() {
+            try checkFocus()
+            guard let string = access.parameter(element, kAXStringForTextMarkerRangeParameterizedAttribute, range) as? String,
+                  let current = try access.attribute(element, kAXSelectedTextMarkerRangeAttribute),
+                  CFEqual(current, range) else { throw SelectionAccessError.unavailable }
+            text = string
+        } else {
             throw SelectionAccessError.unavailable
         }
+        try checkFocus()
         guard !text.isEmpty else { throw SelectionAccessError.noSelection }
         guard text.utf16.count <= 64_000 else { throw SelectionAccessError.tooLarge }
-        return SelectionSource(text: text, field: field)
+        return SelectionSource(text: text, field: source.field)
     }
 
     static func chooseDestination(excluding source: SelectionField?) throws -> SelectionDestination {
@@ -100,22 +152,53 @@ enum SelectionAccessibility {
     }
 
     private static func focusedField() throws -> (SelectionField, AXUIElement, AXUIElement) {
-        guard AXIsProcessTrusted() else { throw SelectionAccessError.permission }
-        guard !IsSecureEventInputEnabled() else { throw SelectionAccessError.secureInput }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+        let focus = try focusedElement(using: Access())
+        guard editorRoles.contains(focus.role) else { throw SelectionAccessError.unavailable }
+        guard !FocusPrivacy.isSecure(focus.element) else { throw SelectionAccessError.secureInput }
+        return (focus.field, focus.element, focus.application)
+    }
+
+    private static func focusedSource(using access: Access) throws -> Focus {
+        let focus = try focusedElement(using: access)
+        guard editorRoles.contains(focus.role) || focus.role == webArea else {
             throw SelectionAccessError.unavailable
         }
-        let application = AXUIElementCreateApplication(app.processIdentifier)
+        if let subrole = try access.attribute(focus.element, kAXSubroleAttribute) {
+            guard let name = subrole as? String, name != kAXSecureTextFieldSubrole else {
+                throw SelectionAccessError.secureInput
+            }
+        } else if focus.role != kAXTextAreaRole && focus.role != webArea {
+            throw SelectionAccessError.secureInput
+        }
+        return focus
+    }
+
+    private struct Focus {
+        let field: SelectionField
+        let element: AXUIElement
+        let application: AXUIElement
+        let role: String
+    }
+
+    private static func focusedElement(using access: Access) throws -> Focus {
+        guard access.trusted() else { throw SelectionAccessError.permission }
+        guard !access.secureInput() else { throw SelectionAccessError.secureInput }
+        guard let app = access.frontmostApplication(),
+              app.pid != ProcessInfo.processInfo.processIdentifier else {
+            throw SelectionAccessError.unavailable
+        }
+        let application = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(application, 0.15)
-        guard let element = FocusPrivacy.elementAttribute(application, kAXFocusedUIElementAttribute),
-              let role = FocusPrivacy.attribute(element, kAXRoleAttribute) as? String,
-              [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role) else {
+        guard let focused = try access.attribute(application, kAXFocusedUIElementAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             throw SelectionAccessError.unavailable
         }
-        guard !FocusPrivacy.isSecure(element) else { throw SelectionAccessError.secureInput }
-        return (SelectionField(processID: app.processIdentifier, appName: app.localizedName ?? "Selected app",
-                               identity: .accessibility(element)), element, application)
+        let element = focused as! AXUIElement
+        guard let role = try access.attribute(element, kAXRoleAttribute) as? String else {
+            throw SelectionAccessError.unavailable
+        }
+        let field = SelectionField(processID: app.pid, appName: app.name, identity: .accessibility(element))
+        return Focus(field: field, element: element, application: application, role: role)
     }
 
     private static func selectedRange(_ element: AXUIElement) -> CFRange? {

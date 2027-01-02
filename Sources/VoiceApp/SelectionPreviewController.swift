@@ -14,9 +14,14 @@ struct SelectionDraft {
 
 @MainActor
 final class SelectionPreviewController: ObservableObject {
+    enum RetryReason {
+        case tooShort, noSpeech
+    }
+
     enum Phase {
         case idle
         case unavailable(String)
+        case retry(SelectionSource?, RetryReason)
         case recording(SelectionSource?)
         case transcribing(SelectionSource?)
         case preview(SelectionDraft, SelectionDestination?)
@@ -104,9 +109,18 @@ final class SelectionPreviewController: ObservableObject {
         catch { phase = .unavailable(error.localizedDescription); present() }
     }
 
+    func retryRecording() {
+        guard case .retry(let source, _) = phase, canBeginCapture() else { return }
+        beginRecording(source: source)
+    }
+
     func continueWithVoiceOnly() {
-        guard case .unavailable = phase, canBeginCapture() else { return }
-        beginRecording(source: nil)
+        switch phase {
+        case .unavailable, .retry(.some, _):
+            guard canBeginCapture() else { return }
+            beginRecording(source: nil)
+        default: return
+        }
     }
 
     private func beginRecording(source: SelectionSource?) {
@@ -134,7 +148,7 @@ final class SelectionPreviewController: ObservableObject {
             return
         }
         guard Double(samples.count) / AudioRecorder.targetSampleRate >= DictationController.minimumDuration else {
-            cancel()
+            phase = .retry(source, .tooShort)
             return
         }
         phase = .transcribing(source)
@@ -148,7 +162,8 @@ final class SelectionPreviewController: ObservableObject {
                       case .transcribing(let currentSource) = self.phase else { return }
                 let instruction = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !instruction.isEmpty, !DictationDelivery.isNonSpeechMarker(instruction) else {
-                    throw PreviewError.noSpeech
+                    self.phase = .retry(currentSource, .noSpeech)
+                    return
                 }
                 self.phase = .preview(SelectionDraft(source: currentSource, instruction: instruction), nil)
                 self.message = "Focus a different field, choose the destination shortcut, then use Paste preview."
@@ -230,12 +245,9 @@ final class SelectionPreviewController: ObservableObject {
     }
 
     private enum PreviewError: LocalizedError {
-        case modelUnavailable, noSpeech
+        case modelUnavailable
         var errorDescription: String? {
-            switch self {
-            case .modelUnavailable: return "No speech model is ready. Choose one in Settings."
-            case .noSpeech: return "No spoken instruction was detected."
-            }
+            "No speech model is ready. Choose one in Settings."
         }
     }
 }
