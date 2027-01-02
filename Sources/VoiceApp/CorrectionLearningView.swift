@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 import VoiceAppCore
 
@@ -13,8 +12,18 @@ struct CorrectionLearningSection: View {
         Section {
             Toggle("Suggest dictionary fixes after paste", isOn: $learning.isEnabled)
                 .toggleStyle(.switch)
-            Text("For up to 10 seconds after a paste, VoiceApp can check edits to just the text it inserted. Only approved apps qualify. Nothing enters your dictionary until you confirm it.")
+            Text("Turn this on and approve an app. After VoiceApp pastes a dictation there, fix one word within 10 seconds. VoiceApp checks only the text it pasted in supported fields.")
                 .font(.callout).foregroundStyle(Theme.textSecondary)
+            Label("When the book appears in the menu bar, open it to review the change. Only Save adds it to your dictionary.", systemImage: "book.closed.fill")
+                .font(.callout).foregroundStyle(Theme.textSecondary)
+            if learning.suggestion != nil {
+                HStack {
+                    Button("Review dictionary correction…", action: openReview)
+                        .buttonStyle(NeonButtonStyle(prominent: true))
+                    Text("Suggestions pause until you save or dismiss this one.")
+                        .font(.callout).foregroundStyle(Theme.textSecondary)
+                }
+            }
             HStack {
                 Text("Approved apps")
                 Spacer()
@@ -58,11 +67,10 @@ struct CorrectionLearningSection: View {
                         .buttonStyle(NeonButtonStyle())
                 }
             }
-            if learning.approvedApps.isEmpty {
-                Text("Choose an app to allow suggestions there.").foregroundStyle(Theme.textSecondary)
+            if learning.suggestion == nil {
+                Button("Correct a term manually…", action: openReview)
+                    .buttonStyle(NeonButtonStyle())
             }
-            Button(learning.suggestion == nil ? "Correct a term manually…" : "Review suggested correction…", action: openReview)
-                .buttonStyle(NeonButtonStyle())
         } header: {
             SectionTitle("Learn from corrections")
         } footer: {
@@ -81,14 +89,25 @@ private struct CorrectionReviewView: View {
         VStack(alignment: .leading, spacing: 16) {
             SectionTitle("Review dictionary correction")
             if let suggestion = learning.suggestion {
-                LabeledContent("Misheard", value: suggestion.original)
-                LabeledContent("Use instead", value: suggestion.replacement)
-                Text("Saving makes this replacement apply to future matching dictations. Confirmed terms follow your existing cloud correction settings and can be sent to your selected provider when cloud correction is enabled.")
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+                    GridRow {
+                        Text("Heard").foregroundStyle(Theme.textSecondary)
+                        Text(verbatim: suggestion.original)
+                    }
+                    GridRow {
+                        Text("Use instead").foregroundStyle(Theme.textSecondary)
+                        Text(verbatim: suggestion.replacement).bold()
+                    }
+                }
+                Text("VoiceApp will use this spelling in future matching dictations, regardless of capitalization. If cloud correction is on, your provider may receive saved terms.")
                     .font(.callout).foregroundStyle(Theme.textSecondary)
                 HStack {
                     Button("Dismiss") { learning.dismiss() }
                     Spacer()
-                    Button("Save dictionary correction") { Task { await learning.confirm(id: suggestion.id) } }
+                    Button(learning.isSaving ? "Saving…" : "Save to dictionary") {
+                        Task { await learning.confirm(id: suggestion.id) }
+                    }
+                    .buttonStyle(NeonButtonStyle(prominent: true))
                 }.disabled(learning.isSaving)
             } else {
                 Text("Enter the misheard term and your correction. Review both before saving. No other app is read by this action.")
@@ -97,8 +116,10 @@ private struct CorrectionReviewView: View {
                 TextField("Correct term", text: $replacement)
                 Button("Review correction") {
                     learning.proposeManual(original: original, replacement: replacement)
-                    original = ""
-                    replacement = ""
+                    if learning.suggestion != nil {
+                        original = ""
+                        replacement = ""
+                    }
                 }.disabled(original.isEmpty || replacement.isEmpty)
             }
             if let message = learning.message {
@@ -109,37 +130,7 @@ private struct CorrectionReviewView: View {
         .buttonStyle(NeonButtonStyle())
         .padding(22)
         .frame(width: 480)
-        .background(Theme.background)
-        .foregroundStyle(Theme.textPrimary)
-        .tint(Theme.neon)
-        .preferredColorScheme(.dark)
-        .onDisappear {
-            original = ""
-            replacement = ""
-            learning.dismiss()
-        }
-    }
-}
-
-private struct ObservationStatusView: View {
-    @ObservedObject var learning: CorrectionLearning
-    let openReview: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let deadline = learning.observationDeadline {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("Watching pasted text · \(max(0, Int(ceil(deadline.timeIntervalSince(context.date)))))s")
-                }
-                Button("Stop") { learning.stopObservation() }
-            } else if learning.suggestion != nil {
-                Text("Dictionary correction ready")
-                Button("Review…", action: openReview)
-                Button("Dismiss") { learning.dismiss() }
-            }
-        }
-        .font(.callout)
-        .padding(12)
+        .fixedSize(horizontal: false, vertical: true)
         .background(Theme.background)
         .foregroundStyle(Theme.textPrimary)
         .tint(Theme.neon)
@@ -151,15 +142,10 @@ private struct ObservationStatusView: View {
 final class CorrectionLearningWindowController: NSObject, ObservableObject, NSWindowDelegate {
     private let learning: CorrectionLearning
     private var reviewWindow: NSWindow?
-    private var statusPanel: NSPanel?
-    private var changes: AnyCancellable?
 
     init(learning: CorrectionLearning) {
         self.learning = learning
         super.init()
-        changes = learning.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateStatus() }
-        }
     }
 
     func showReview() {
@@ -177,27 +163,13 @@ final class CorrectionLearningWindowController: NSObject, ObservableObject, NSWi
         reviewWindow?.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        // A later suggestion must not reveal its words in a background review window.
+        reviewWindow?.orderOut(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         learning.dismiss()
         reviewWindow = nil
-    }
-
-    private func updateStatus() {
-        guard learning.observationDeadline != nil || learning.suggestion != nil else {
-            statusPanel?.orderOut(nil)
-            return
-        }
-        if statusPanel == nil {
-            let panel = NonActivatingPanel(size: NSSize(width: 440, height: 48))
-            panel.contentView = NSHostingView(rootView: ObservationStatusView(learning: learning, openReview: { [weak self] in self?.showReview() }))
-            statusPanel = panel
-        }
-        guard let panel = statusPanel else { return }
-        let hudPosition = UserDefaults.standard.string(forKey: DictationHUDController.positionKey)
-        let position: HUDPosition = hudPosition == HUDPosition.top.rawValue ? .bottom : .top
-        if let frame = NSScreen.main?.visibleFrame {
-            panel.setFrame(position.frame(size: panel.frame.size, in: frame), display: true)
-        }
-        panel.orderFrontRegardless()
     }
 }

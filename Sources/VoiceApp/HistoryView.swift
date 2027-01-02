@@ -161,27 +161,31 @@ struct HistoryView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private static func correctionSummary(for record: MemoryRecord) -> String? {
+    static func correctionSummary(for record: MemoryRecord) -> String? {
         guard let status = record.correctionStatus.flatMap(CorrectionStatus.init(rawValue:)) else {
             return nil
         }
         let target = record.correctionModel ?? record.correctionProvider
+        let summary: String
         switch status {
         case .applied:
-            return target.map { "corrected (\($0))" } ?? "corrected"
+            summary = target.map { "corrected (\($0))" } ?? "corrected"
         case .unchanged:
-            return target.map { "checked (\($0))" } ?? "checked"
+            summary = target.map { "checked (\($0))" } ?? "checked"
         case .fallback:
             if let reason = record.correctionReason, !reason.isEmpty {
-                return "fell back: \(reason)"
+                summary = "fell back: \(reason)"
+            } else {
+                summary = "fell back"
             }
-            return "fell back"
         case .skipped:
             if let reason = record.correctionReason, !reason.isEmpty {
                 return "skipped: \(reason)"
             }
             return "skipped"
         }
+        guard let milliseconds = record.correctionMilliseconds else { return summary }
+        return "\(summary) · \(milliseconds) ms"
     }
 }
 

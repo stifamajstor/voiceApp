@@ -32,6 +32,7 @@ public struct MemoryRecord: Identifiable, Codable, Equatable, Sendable {
     public let correctionModel: String?
     public let correctionStatus: String?
     public let correctionReason: String?
+    public let correctionMilliseconds: Int?
 
     public init(
         id: UUID,
@@ -51,7 +52,8 @@ public struct MemoryRecord: Identifiable, Codable, Equatable, Sendable {
         correctionProvider: String? = nil,
         correctionModel: String? = nil,
         correctionStatus: String? = nil,
-        correctionReason: String? = nil
+        correctionReason: String? = nil,
+        correctionMilliseconds: Int? = nil
     ) {
         self.id = id
         self.deviceID = deviceID
@@ -71,6 +73,7 @@ public struct MemoryRecord: Identifiable, Codable, Equatable, Sendable {
         self.correctionModel = correctionModel
         self.correctionStatus = correctionStatus
         self.correctionReason = correctionReason
+        self.correctionMilliseconds = correctionMilliseconds
     }
 }
 

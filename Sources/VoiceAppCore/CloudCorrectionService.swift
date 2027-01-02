@@ -113,11 +113,17 @@ public struct CorrectionCircuitBreaker: Sendable {
 public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
     public enum TestState: Equatable {
         case idle
-        case testing
-        case succeeded(latencyMilliseconds: Int, modelID: String)
+        case testing(UUID)
+        case succeeded(latencyMilliseconds: Int, modelID: String, fastUnconfirmed: Bool)
         case failed(String)
     }
 
+    public var isTesting: Bool {
+        if case .testing = testState { return true }
+        return false
+    }
+
+    private static let fastKey = "cloudCorrectionOpenAIFast"
     public static let enabledKey = "cloudCorrectionEnabled"
     public static let providerKey = "cloudCorrectionProvider"
     public static let excludedBundleIDsKey = "cloudCorrectionExcludedBundleIDs"
@@ -126,9 +132,26 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
         "cloudCorrectionModel.\(provider.rawValue)"
     }
 
+    @Published public var openAIFastMode: Bool {
+        didSet {
+            guard openAIFastMode != oldValue else { return }
+            defaults.set(openAIFastMode, forKey: Self.fastKey)
+            if selectedProvider == .openAI {
+                testState = .idle
+                circuitBreaker.reset()
+                isCircuitOpen = false
+            }
+        }
+    }
+
+    private var requestedTier: OpenAIServiceTier? {
+        selectedProvider == .openAI ? (openAIFastMode ? .fast : .standard) : nil
+    }
+
     @Published public var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
+            if !isEnabled { cancelBenchmark() }
             defaults.set(isEnabled, forKey: Self.enabledKey)
             circuitBreaker.reset()
         }
@@ -137,6 +160,7 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
     @Published public var selectedProvider: CloudProviderID {
         didSet {
             guard selectedProvider != oldValue else { return }
+            cancelBenchmark()
             defaults.set(selectedProvider.rawValue, forKey: Self.providerKey)
             circuitBreaker.reset()
             testState = .idle
@@ -149,6 +173,8 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
     @Published public private(set) var hasKeyByProvider: [CloudProviderID: Bool]
     @Published public private(set) var excludedBundleIDs: [String]
     @Published public private(set) var isRefreshingModels = false
+    @Published private var liveRequests = 0
+    public var isCorrecting: Bool { liveRequests > 0 }
     @Published public private(set) var modelsError: String?
     @Published public private(set) var testState: TestState = .idle
     @Published public private(set) var keyStoreError: String?
@@ -163,12 +189,13 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
     }
 
     public var currentModels: [CloudModelOption] {
-        let fetched = availableModels[selectedProvider] ?? [selectedProvider.defaultModelOption]
+        let fetched = availableModels[selectedProvider] ?? []
         let current = currentModelID
         if fetched.contains(where: { $0.id == current }) {
             return fetched
         }
-        return [CloudModelOption(id: current)] + fetched
+        let selected = current == selectedProvider.defaultModelID ? selectedProvider.defaultModelOption : CloudModelOption(id: current)
+        return [selected] + fetched
     }
 
     private let secretStore: any SecretStore
@@ -228,6 +255,7 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
         self.log = log
         self.circuitBreaker = CorrectionCircuitBreaker(now: now)
 
+        self.openAIFastMode = defaults.bool(forKey: Self.fastKey)
         self.isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? false
         if let rawProvider = defaults.string(forKey: Self.providerKey),
            let parsed = CloudProviderID(rawValue: rawProvider) {
@@ -237,17 +265,15 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
         }
 
         var modelsByProvider: [CloudProviderID: String] = [:]
-        var optionsByProvider: [CloudProviderID: [CloudModelOption]] = [:]
         var keysPresent: [CloudProviderID: Bool] = [:]
         for provider in CloudProviderID.allCases {
             let storedModel = defaults.string(forKey: Self.modelKey(for: provider))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             modelsByProvider[provider] = (storedModel?.isEmpty == false) ? storedModel! : provider.defaultModelID
-            optionsByProvider[provider] = [provider.defaultModelOption]
             keysPresent[provider] = false
         }
         self.selectedModels = modelsByProvider
-        self.availableModels = optionsByProvider
+        self.availableModels = [:]
         self.hasKeyByProvider = keysPresent
 
         let rawExcluded = defaults.stringArray(forKey: Self.excludedBundleIDsKey) ?? []
@@ -308,15 +334,16 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         keyStoreError = nil
         do {
+            if target == selectedProvider { cancelBenchmark() }
             keyWriteGeneration[target, default: 0] += 1
             if trimmed.isEmpty {
                 try secretStore.delete(account: target.rawValue)
                 hasKeyByProvider[target] = false
-                availableModels[target] = [target.defaultModelOption]
             } else {
                 try secretStore.write(trimmed, account: target.rawValue)
                 hasKeyByProvider[target] = true
             }
+            availableModels[target] = nil
             circuitBreaker.reset()
             isCircuitOpen = circuitBreaker.isOpen
             testState = .idle
@@ -331,10 +358,11 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
         let target = provider ?? selectedProvider
         keyStoreError = nil
         do {
+            if target == selectedProvider { cancelBenchmark() }
             keyWriteGeneration[target, default: 0] += 1
             try secretStore.delete(account: target.rawValue)
             hasKeyByProvider[target] = false
-            availableModels[target] = [target.defaultModelOption]
+            availableModels[target] = nil
             circuitBreaker.reset()
             isCircuitOpen = circuitBreaker.isOpen
             testState = .idle
@@ -374,45 +402,105 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
     public func refreshModels(for provider: CloudProviderID? = nil) async -> [CloudModelOption] {
         let target = provider ?? selectedProvider
         modelsError = nil
+        let generation = keyWriteGeneration[target, default: 0]
         guard let impl = providers[target] else {
-            return availableModels[target] ?? [target.defaultModelOption]
+            return availableModels[target] ?? []
         }
         let apiKey: String
-        switch await readAPIKeyOffMainActor(for: target, within: deadline) {
+        let keyStatus = await readAPIKeyOffMainActor(for: target, within: deadline)
+        guard generation == keyWriteGeneration[target, default: 0] else { return [] }
+        switch keyStatus {
         case .found(let key):
             hasKeyByProvider[target] = true
             apiKey = key
         case .missing:
             hasKeyByProvider[target] = false
-            return [target.defaultModelOption]
+            return []
         case .failed(let message):
             hasKeyByProvider[target] = false
             modelsError = message
-            return availableModels[target] ?? [target.defaultModelOption]
+            return availableModels[target] ?? []
         case .timedOut:
             hasKeyByProvider[target] = false
             modelsError = "Timed out reading API key from Keychain."
-            return availableModels[target] ?? [target.defaultModelOption]
+            return availableModels[target] ?? []
         }
         isRefreshingModels = true
         defer { isRefreshingModels = false }
         do {
             let models = try await impl.listModels(apiKey: apiKey)
+            guard generation == keyWriteGeneration[target, default: 0] else { return [] }
             availableModels[target] = models
             return models
         } catch {
+            guard generation == keyWriteGeneration[target, default: 0] else { return [] }
+            availableModels[target] = nil
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             modelsError = SecretRedaction.redact(message, secret: apiKey)
             log("Failed to list models for provider=\(target.rawValue): \(modelsError ?? "")")
-            return availableModels[target] ?? [target.defaultModelOption]
+            return availableModels[target] ?? []
+        }
+    }
+
+    @Published public private(set) var benchmark: CorrectionBenchmark?
+    @Published public private(set) var benchmarkError: String?
+    private var benchmarkTask: Task<Void, Never>?
+
+    public var benchmarkPlan: CorrectionBenchmark {
+        var models = availableModels[selectedProvider] ?? []
+        if let index = models.firstIndex(where: { $0.id == currentModelID }) {
+            models.insert(models.remove(at: index), at: 0)
+        }
+        return CorrectionBenchmark(provider: selectedProvider, models: models)
+    }
+
+    public func cancelBenchmark() {
+        benchmarkTask?.cancel()
+        benchmarkTask = nil
+        benchmark = nil
+        benchmarkError = nil
+    }
+
+    public func startBenchmark() {
+        let target = selectedProvider
+        let plan = benchmarkPlan
+        guard benchmarkTask == nil, !isCorrecting, !isTesting, !isRefreshingModels, plan.total > 0,
+              let impl = providers[target], hasKey(for: target) else { return }
+        benchmarkError = nil
+        benchmark = plan
+        benchmarkTask = Task {
+            defer { if !Task.isCancelled { benchmarkTask = nil } }
+            let key = await readAPIKeyOffMainActor(for: target, within: deadline)
+            guard !Task.isCancelled else { return }
+            guard case .found(let apiKey) = key else {
+                benchmark = nil
+                benchmarkError = "Couldn’t read the saved API key. Check your connection settings."
+                return
+            }
+            var comparison = plan
+            do {
+                try await comparison.run { row, context in
+                    try await self.raceWithDeadline(.seconds(5)) {
+                        try await impl.correct(context, modelID: row.model.id, apiKey: apiKey)
+                    }
+                } progress: { benchmark = $0 }
+            } catch {
+                if !Task.isCancelled { benchmark = nil }
+            }
         }
     }
 
     public func testConnection() async {
         let target = selectedProvider
-        guard let impl = providers[target] else { return }
+        guard let impl = providers[target], benchmarkTask == nil, !isTesting else { return }
+        let tier = requestedTier
+        let modelID = currentModelID
+        let request = TestState.testing(UUID())
+        testState = request
         let apiKey: String
-        switch await readAPIKeyOffMainActor(for: target, within: deadline) {
+        let key = await readAPIKeyOffMainActor(for: target, within: deadline)
+        guard testState == request else { return }
+        switch key {
         case .found(let key):
             hasKeyByProvider[target] = true
             apiKey = key
@@ -430,26 +518,28 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
             return
         }
 
-        let modelID = selectedModelID(for: target)
-        testState = .testing
         let clock = ContinuousClock()
         let start = clock.now
         let context = CorrectionPromptContext(
             text: "I would load to test this.",
             dictionaryTerms: [],
-            appName: nil
+            appName: nil,
+            openAITier: tier
         )
         do {
-            let edits = try await raceWithDeadline(.seconds(10)) {
+            let response = try await raceWithDeadline(.seconds(10)) {
                 try await impl.correct(context, modelID: modelID, apiKey: apiKey)
             }
-            _ = try CorrectionEditValidator.apply(edits, to: context.text, preservingVoice: true)
+            guard testState == request else { return }
+            _ = try CorrectionEditValidator.apply(response.edits, to: context.text, preservingVoice: true)
             let elapsed = start.duration(to: clock.now)
             let ms = max(1, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
             circuitBreaker.reset()
             isCircuitOpen = false
-            testState = .succeeded(latencyMilliseconds: ms, modelID: modelID)
+            testState = .succeeded(latencyMilliseconds: ms, modelID: modelID,
+                                   fastUnconfirmed: tier == .fast && !OpenAIServiceTier.fast.matches(response.serviceTier))
         } catch {
+            guard testState == request else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             let safe = SecretRedaction.redact(message, secret: apiKey)
             testState = .failed(safe)
@@ -538,10 +628,15 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
             )
         }
 
+        liveRequests += 1
+        defer { liveRequests -= 1 }
+        if benchmark?.isRunning == true { cancelBenchmark() }
+        let generation = keyWriteGeneration[providerID, default: 0]
         let promptContext = CorrectionPromptContext(
             text: text,
             dictionaryTerms: dictionaryTerms,
-            appName: appName
+            appName: appName,
+            openAITier: requestedTier
         )
         let store = self.secretStore
         let stage = DeadlineStageTracker()
@@ -562,12 +657,18 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
                 guard let apiKey else {
                     return RacedCorrectionResult.missingKey
                 }
-                await MainActor.run {
+                let authorized = await MainActor.run {
+                    guard !Task.isCancelled, self.isEnabled, !self.isAppExcluded(bundleID: appBundleID),
+                          self.selectedProvider == providerID, self.currentModelID == modelID,
+                          self.requestedTier == promptContext.openAITier,
+                          self.keyWriteGeneration[providerID, default: 0] == generation else { return false }
                     callbackBox.call()
+                    return true
                 }
+                guard authorized else { return .settingsChanged }
                 try Task.checkCancellation()
                 do {
-                    let edits = try await impl.correct(promptContext, modelID: modelID, apiKey: apiKey)
+                    let edits = try await impl.correct(promptContext, modelID: modelID, apiKey: apiKey).edits
                     try Task.checkCancellation()
                     let updated: String
                     do {
@@ -585,6 +686,9 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
             }
 
             switch raced {
+            case .settingsChanged:
+                return CorrectionOutcome(outputText: text, provider: providerID, modelID: modelID,
+                                         status: .skipped, reason: "Correction settings changed")
             case .missingKey:
                 hasKeyByProvider[providerID] = false
                 return CorrectionOutcome(outputText: text)
@@ -772,6 +876,7 @@ public final class CloudCorrectionService: ObservableObject, CloudCorrecting {
 }
 
 private enum RacedCorrectionResult: @unchecked Sendable {
+    case settingsChanged
     case missingKey
     case keyReadFailed(any Error)
     case providerFailed(any Error, apiKey: String)

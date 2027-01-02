@@ -99,7 +99,7 @@ This path bypasses cloud correction, learning and history. The draft stays in me
 
 ## Learn from corrections
 
-**Settings → Learning** starts off with no approved apps. Turn it on and choose individual running apps or enter their bundle IDs. After an automatic dictation paste the countdown lets you stop observation. VoiceApp can check the verified pasted span for up to ten seconds. Cloud exclusions also block observation. Use **Review** to inspect both terms, then save or dismiss. Only saving changes your dictionary. When the editor lacks reliable range tracking, use **Correct a dictionary term…** in the menu. [Read about observation and privacy](docs/correction-learning.md).
+In **Settings → Learning**, turn on **Suggest dictionary fixes after paste** and approve an editor. When the timer appears in the menu bar, fix one word within ten seconds. Click the book to review your change. **Save to dictionary** applies it to future dictations. **Dismiss** forgets it. Cloud exclusions also block observation. For unsupported editors, use **Correct a dictionary term…** in the menu. [How observation and privacy work](docs/correction-learning.md).
 
 ## Models and languages
 
@@ -261,6 +261,14 @@ Enable **Correct dictations with a cloud model** in **Settings → Cloud correct
 dictionary-corrected dictation once through your own **Anthropic** (`claude-haiku-5-5` default,
 Messages API with thinking disabled and low effort) or **OpenAI** (`gpt-6-luna` default,
 Responses API with `reasoning.effort: "none"` and `store: false`) model before pasting.
+
+**Fast mode** requests [faster OpenAI processing](https://developers.openai.com/api/docs/guides/fast-mode) for dictations and connection tests. It costs more per token. The switch starts off and requests Standard explicitly, even if your project uses a different default. Neither mode extends the two-second dictation limit.
+
+**Compare models** sends four paid sample sentences per configuration to your selected provider. It compares available Luna and Terra models at both Standard and Fast speeds, even with Fast mode off. For Anthropic, it tests the selected model and up to two others. No personal dictations, dictionary entries or app names are included. Stop the run at any time. It never switches your model.
+
+- **Avg. time** averages replies, excluding failed requests and the five-second benchmark timeouts.
+- **Under 2 s** shows which replies meet the live time budget. **Correct** counts exact matches after validation, including late replies. Two samples need a correction and two should stay unchanged. These four examples are a quick check, not an accuracy guarantee.
+- **History** shows the actual time spent on cloud correction for each saved dictation, including the Keychain read and validation. Skipped and older entries have no timing.
 
 - **Non-blocking deadline & Keychain reads:** Reading the API key from Keychain (`interactionNotAllowed`) and the network request both run off the main actor under a single 2-second wall-clock deadline (`CloudCorrectionConfig.requestDeadline`). Reads request no UI interaction. If the read fails or the deadline expires, VoiceApp delivers the local result and discards late responses. The current dictation stays busy through correction and paste. A hung system Keychain read cannot be cancelled: it can leave one worker thread blocked per attempted read until the system call returns; paste still meets the deadline. Suppression of legacy login-Keychain ACL/unlock dialogs has not been verified.
 - **Short dictations:** Fewer than 3 words (using the validator’s Unicode word tokenizer) skip Keychain and network access, record `skipped: too short`, and do not affect the circuit breaker.

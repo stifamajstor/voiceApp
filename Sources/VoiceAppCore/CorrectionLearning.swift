@@ -25,8 +25,7 @@ public struct LearnedCorrection: Equatable, Identifiable {
     public init?(original: String, replacement: String) {
         let original = original.trimmingCharacters(in: .whitespacesAndNewlines)
         let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isTerm(original), Self.isTerm(replacement),
-              DictionaryTerm.matchKey(original) != DictionaryTerm.matchKey(replacement) else { return nil }
+        guard Self.isTerm(original), Self.isTerm(replacement), original != replacement else { return nil }
         self.id = UUID()
         self.original = original
         self.replacement = replacement
@@ -156,7 +155,7 @@ public final class CorrectionLearning: ObservableObject {
     }
 
     public func prepareForPaste(_ text: String, processID: Int32, bundleID: String?) {
-        guard !isSaving else { return }
+        guard suggestion == nil else { return }
         dismiss()
         guard let bundleID = bundleID?.lowercased(), allowed(bundleID),
               !text.isEmpty, text.utf16.count <= Self.maximumSpanUTF16Length else { return }

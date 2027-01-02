@@ -61,6 +61,40 @@ final class MemoryStoreTests: XCTestCase {
         }
     }
 
+    func testCorrectionTimeIsOptionalOnUpgradeAndCannotSurviveDeletion() throws {
+        let upgraded = directory.appending(path: "upgrade")
+        try FileManager.default.createDirectory(at: upgraded, withIntermediateDirectories: true)
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "main-c9319dd-store",
+                                                     withExtension: "sqlite", subdirectory: "Fixtures"))
+        let path = upgraded.appending(path: "store.sqlite")
+        try FileManager.default.copyItem(at: fixture, to: path)
+        let migrated = try MemoryStore(directory: upgraded)
+        defer { try? migrated.close() }
+        let legacy = try XCTUnwrap(migrated.listRecent(kind: .dictation).first)
+        XCTAssertEqual(legacy.correctionStatus, "unchanged")
+        XCTAssertNil(legacy.correctionMilliseconds)
+        let record = try migrated.append(rawText: "Timed correction", correctionStatus: "applied",
+                                         correctionMilliseconds: 1234)
+        XCTAssertEqual(try migrated.fetch(id: record.id)?.correctionMilliseconds, 1234)
+        let database = try DatabaseQueue(path: path.path)
+        defer { try? database.close() }
+        try database.write { db in
+            XCTAssertThrowsError(try db.execute(sql: """
+                INSERT INTO records (id, deviceID, deletedAt, correctionMilliseconds) VALUES (?, ?, 100, 1234)
+                """, arguments: [UUID().uuidString, record.deviceID.uuidString]))
+            XCTAssertThrowsError(try db.execute(sql: """
+                UPDATE records SET kind = NULL, createdAt = NULL, rawText = NULL, finalText = NULL,
+                    correctionStatus = NULL, deletedAt = 100 WHERE id = ?
+                """, arguments: [record.id.uuidString]))
+        }
+        try migrated.delete(id: record.id)
+        let deleted = try database.read { db in
+            try XCTUnwrap(Row.fetchOne(db, sql: "SELECT correctionMilliseconds FROM records WHERE id = ? AND deletedAt IS NOT NULL",
+                                        arguments: [record.id.uuidString]))
+        }
+        XCTAssertTrue(deleted["correctionMilliseconds"] == nil)
+    }
+
     func testSearchFoldsCroatianAndGermanLettersAcrossMigrationWithoutChangingText() throws {
         try store.close()
         store = nil
